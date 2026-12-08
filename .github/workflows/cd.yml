@@ -1,5 +1,18 @@
-# CD del proyecto final: cuando la CI de main termina EN VERDE, se construyen las imagenes nuevas
-# en Azure y las dos Container Apps pasan a usarlas. Nadie pulsa ningun boton: push -> CI -> CD.
+# CD del proyecto final: construye las imagenes nuevas en Azure y hace que las dos Container Apps
+# pasen a usarlas.
+#
+# DESACTIVADO EL DISPARADOR AUTOMATICO. Este workflow YA NO se lanza solo al terminar la CI: se
+# lanza unicamente a mano, desde Actions > CD > "Run workflow".
+#
+# El motivo: los creditos de Azure del master caducan a los 30 dias, y con ellos la suscripcion.
+# Cuando eso pasa, azure/login falla en el primer paso y el workflow sale en rojo en CADA push,
+# aunque el codigo este perfecto. Un rojo que no significa nada es peor que no tener workflow:
+# enseña a ignorar el aspa, y el dia que se rompa algo de verdad nadie va a mirar.
+#
+# El despliegue vivo del proyecto es AWS (cd-aws.yml). Este fichero se queda como esta, sin
+# tocar un solo paso, por dos razones: es la evidencia de la seccion 5 de la memoria, y el dia
+# que haya una suscripcion de Azure con creditos vuelve a funcionar tal cual. Para devolverle el
+# disparador automatico basta con descomentar las cuatro lineas de workflow_run de aqui abajo.
 #
 # Requisitos (una sola vez): azure/desplegar.sh (crea la infraestructura) y azure/conectar_github.sh
 # (da permiso a este workflow sin contrasenas, con OIDC). Secrets: AZURE_CLIENT_ID, AZURE_TENANT_ID,
@@ -7,11 +20,11 @@
 name: CD
 
 on:
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
-    branches: [main]
-  workflow_dispatch: # boton "Run workflow" para relanzarlo a mano
+  # workflow_run:
+  #   workflows: [CI]
+  #   types: [completed]
+  #   branches: [main]
+  workflow_dispatch: # unica forma de lanzarlo: el boton "Run workflow"
 
 permissions:
   id-token: write # para pedirle a GitHub el token OIDC que Azure acepta
@@ -22,7 +35,9 @@ env:
 
 jobs:
   desplegar:
-    # solo si la CI salio verde (o si lo lanzas a mano) y nunca desde un pull request
+    # la condicion se queda escrita para cuando vuelva el disparador automatico: entonces hay que
+    # mirar que la CI salio verde y que no viene de un pull request. Hoy, con solo workflow_dispatch,
+    # la primera rama es siempre la que se cumple.
     if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
     steps:

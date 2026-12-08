@@ -14,7 +14,7 @@ Azure y la CI/CD, ver el [README raíz](../README.md).
 | **Entrega** | Sesión 20 · Proyecto final |
 | **Fecha** | 8 de diciembre de 2026 |
 | **Repositorio** | <https://github.com/jlmartinez1981/thepower-ai-engineer-final-project> |
-| **Desplegado en** | AWS · <http://13.53.136.56:8000> *(ECS/Fargate en `eu-north-1`, acceso público)* |
+| **Desplegado en** | AWS · <http://13.53.136.56:8000> *(ECS/Fargate en `eu-north-1`, acceso público. La IP cambia en cada arranque de la tarea: ver [§6.7](#67-parar-rearrancar-y-borrar))* |
 | **Paquetes** | `agente/` + `mcp/` + `azure/` + `.github/workflows/` |
 | **Evidencias** | 28 capturas y 4 diagramas en [`entregable/`](.) |
 
@@ -69,12 +69,13 @@ Azure y la CI/CD, ver el [README raíz](../README.md).
   - [5.7 Costes y apagado](#57-costes-y-apagado)
   - [5.8 Si la cuota bloquea el despliegue](#58-si-la-cuota-bloquea-el-despliegue)
 - [6. Despliegue en AWS, paso a paso](#6-despliegue-en-aws-paso-a-paso)
-  - [6.1 La cuenta y el acceso](#61-la-cuenta-y-el-acceso)
-  - [6.2 Qué cambia respecto a Azure, y por qué](#62-qué-cambia-respecto-a-azure-y-por-qué)
-  - [6.3 Desplegar](#63-desplegar)
-  - [6.4 Comprobar](#64-comprobar)
-  - [6.5 Despliegue continuo con GitHub Actions](#65-despliegue-continuo-con-github-actions)
-  - [6.6 Coste y apagado](#66-coste-y-apagado)
+  - [6.1 Los cinco scripts, y en qué orden se ejecutan](#61-los-cinco-scripts-y-en-qué-orden-se-ejecutan)
+  - [6.2 La cuenta y el acceso](#62-la-cuenta-y-el-acceso)
+  - [6.3 Qué cambia respecto a Azure, y por qué](#63-qué-cambia-respecto-a-azure-y-por-qué)
+  - [6.4 Desplegar](#64-desplegar)
+  - [6.5 Comprobar](#65-comprobar)
+  - [6.6 Despliegue continuo con GitHub Actions](#66-despliegue-continuo-con-github-actions)
+  - [6.7 Parar, rearrancar y borrar](#67-parar-rearrancar-y-borrar)
 - [7. Variables de entorno](#7-variables-de-entorno)
 - [8. Estructura del repositorio](#8-estructura-del-repositorio)
 - [9. Problemas frecuentes](#9-problemas-frecuentes)
@@ -209,7 +210,7 @@ Y cuatro carpetas:
 | Carpeta | Contenido |
 |---|---|
 | [`azure/`](../azure/) | `desplegar.sh` (crea el grupo, Azure OpenAI, el registro, el entorno y las dos apps), `conectar_github.sh` (identidad federada OIDC, sin contraseñas) y `apagar.sh` (borra el grupo entero) |
-| [`.github/workflows/`](../.github/workflows/) | `ci.yml`: ruff + pytest de los dos paquetes + el smoke de secretos. `cd.yml`: si la CI sale verde, construye las imágenes etiquetadas con el SHA y actualiza las dos apps |
+| [`.github/workflows/`](../.github/workflows/) | `ci.yml`: ruff + pytest de los dos paquetes + el smoke de secretos. `cd-aws.yml`: si la CI sale verde, construye las imágenes etiquetadas con el SHA, las sube a ECR y mueve el servicio de Fargate. `cd.yml`: el equivalente para Azure, hoy **solo a mano** ([§5.6](#56-despliegue-continuo-con-github-actions)) |
 | [`entregable/`](.) | Este documento, los cuatro generadores de diagramas en Python con sus PNG, y `capturas/` |
 
 **Cómo leer el proyecto por primera vez**, si alguien quiere seguir el hilo del código: empezar por
@@ -1673,8 +1674,10 @@ REPO=jlmartinez1981/thepower-ai-engineer-final-project bash azure/conectar_githu
 Imprime tres valores que hay que guardar como **Secrets** del repositorio (*Settings → Secrets and
 variables → Actions*): `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` y `AZURE_SUBSCRIPTION_ID`.
 
-A partir de ahí: **push → CI verde → `cd.yml` construye las imágenes con la etiqueta del commit →
-actualiza las dos apps → comprueba `/salud`**. Si la CI sale roja, la CD ni se ejecuta.
+La idea era: **push → CI verde → `cd.yml` construye las imágenes con la etiqueta del commit →
+actualiza las dos apps → comprueba `/salud`**, y si la CI sale roja la CD ni se ejecuta. Así
+funcionó mientras hubo créditos; hoy el disparador automático está quitado, y el porqué está
+justo abajo.
 
 Lo que merece explicarse en la defensa es **por qué no hay ninguna contraseña de Azure en
 GitHub**. El script configura **OIDC**: crea una identidad y le dice a Azure «fíate de los tokens
@@ -1682,6 +1685,34 @@ que GitHub firme para la rama `main` de *este* repositorio». Dos consecuencias:
 
 - Los tres valores **no son credenciales**: sin la relación de confianza no sirven de nada.
 - La identidad recibe el rol *Contributor* **solo sobre `rg-tienda-final`**, no sobre la cuenta.
+
+#### Por qué este workflow está desactivado hoy
+
+Los créditos de Azure del máster **caducan a los 30 días**, y con ellos la suscripción. Desde ese
+momento `azure/login` falla en el primer paso y el workflow sale **en rojo en cada push**, aunque
+el código esté perfecto: el commit `c48e820` pasó la CI en verde y la CD de Azure murió en el paso
+de credenciales.
+
+Un aspa roja que no significa nada es peor que no tener workflow, porque **enseña a ignorar el
+aspa**: el día que se rompa algo de verdad, nadie va a mirar. Así que a `cd.yml` se le ha quitado
+el disparador automático. Las cuatro líneas de `workflow_run` siguen ahí, comentadas:
+
+```yaml
+on:
+  # workflow_run:
+  #   workflows: [CI]
+  #   types: [completed]
+  #   branches: [main]
+  workflow_dispatch: # unica forma de lanzarlo: el boton "Run workflow"
+```
+
+**No se ha borrado ni un paso.** El fichero se queda entero por dos razones: es la evidencia de
+esta sección, y el día que haya una suscripción con créditos vuelve a funcionar tal cual —
+descomentar esas cuatro líneas es todo lo que hace falta. Mientras tanto sigue lanzable a mano
+desde *Actions → CD → Run workflow*, que es como se comprobó que funcionaba.
+
+El despliegue vivo del proyecto es **AWS** ([§6.6](#66-despliegue-continuo-con-github-actions)),
+que no depende de créditos que caducan: Gemini tiene capa gratuita y la cuenta de AWS es propia.
 
 ### 5.7 Costes y apagado
 
@@ -1738,7 +1769,53 @@ la cuota de Azure OpenAI puede no concederse nunca ([§5.2](#52-el-obstáculo-re
 Con `CLOUD=aws` el agente funciona con **Gemini** y su capa gratuita, sin depender de ninguno de
 los dos.
 
-### 6.1 La cuenta y el acceso
+### 6.1 Los cinco scripts, y en qué orden se ejecutan
+
+Todo el trato con AWS está en cinco scripts dentro de `aws/`. No son intercambiables: cada uno
+da por hecho lo que ha dejado hecho el anterior. El orden de la primera vez es este, y solo
+hay que recorrerlo entero **una vez**.
+
+| # | Script | Cuándo | Qué hace | Cuesta dinero |
+|---|---|---|---|---|
+| 1 | `aws/acceso.sh` | Antes de nada, y cada día | Abre sesión y **comprueba** perfil, identidad, cuenta y permisos | No |
+| 2 | `aws/desplegar.sh` | Una vez, y tras cualquier cambio a mano | **Crea** la infraestructura y sube la aplicación | Sí, desde que arranca |
+| 3 | `aws/conectar_github.sh` | Una vez, cuando ya hay algo desplegado | Da permiso a GitHub Actions para desplegar solo | No |
+| 4 | `aws/apagar.sh` | Al terminar la sesión / al volver | **Para** y **rearranca** sin borrar nada | Para el gasto |
+| 5 | `aws/limpiar.sh` | Al final del proyecto | **Borra** todo lo creado | Lo corta del todo |
+
+**1. `aws/acceso.sh` — ¿estoy donde creo que estoy?**
+No crea nada; solo mira. Hace `aws login` si la sesión ha caducado, enseña a qué cuenta apunta
+el perfil, y **compara el número de cuenta con `AWS_ACCOUNT_ID` del `.env`**. Si no coinciden
+sale con error. Es la red de seguridad de todo lo demás: el resto de scripts crean y borran
+cosas, y un perfil equivocado las crearía en la cuenta de otro. Detalle en
+[§6.2](#62-la-cuenta-y-el-acceso).
+
+**2. `aws/desplegar.sh` — de cero a una URL.**
+Es el script largo: diez pasos que van del registro de imágenes al servicio corriendo
+([§6.4](#64-desplegar)). Es **idempotente**: relanzarlo no duplica nada, reconstruye las
+imágenes, actualiza el secreto y registra una revisión nueva de la tarea. Es también la forma
+de desplegar a mano un cambio mientras el CD no esté conectado.
+
+**3. `aws/conectar_github.sh` — para no volver a ejecutar el 2.**
+Este es el único que no toca la aplicación: crea el proveedor OIDC y el rol que GitHub Actions
+asume para desplegar sin guardar ninguna clave, e imprime el *secret* y las dos variables que
+hay que pegar en GitHub ([§6.6](#66-despliegue-continuo-con-github-actions)). **Va después del
+2, no antes**, porque el rol se escribe con permisos sobre recursos concretos —esos dos
+repositorios de ECR, ese servicio— que aún no existen si no se ha desplegado.
+
+**4. `aws/apagar.sh` — el interruptor.**
+Sin argumento para, con `1` vuelve a arrancar. No borra nada, y la URL cambia cada vez
+([§6.7](#67-parar-rearrancar-y-borrar)).
+
+**5. `aws/limpiar.sh` — el punto final.**
+Borra en orden de dependencias y pide escribir el nombre del proyecto antes. Después de esto,
+volver a tener la aplicación en pie significa volver al paso 2.
+
+> **Los tres primeros se ejecutan una vez; luego la rutina es corta.** Con el CD ya conectado,
+> el día a día es `git push` y nada más. Y si se ha apagado para no gastar:
+> `bash aws/acceso.sh` para recuperar la sesión y `bash aws/apagar.sh 1` para levantarlo.
+
+### 6.2 La cuenta y el acceso
 
 El proyecto es **`thepower-final-project`**, una cuenta propia y vacía. El acceso va por SSO, no
 por claves: `aws login` abre el navegador y deja credenciales temporales en el perfil.
@@ -1794,7 +1871,7 @@ Permisos comprobados en la cuenta (todos con el rol `AccountFullAccessRole`): EC
 Manager, CloudWatch Logs, EC2 e IAM. La cuenta trae una **VPC por defecto** con tres subredes
 públicas, así que —a diferencia de la práctica de la S16— no hace falta crear red.
 
-### 6.2 Qué cambia respecto a Azure, y por qué
+### 6.3 Qué cambia respecto a Azure, y por qué
 
 | | Azure | AWS |
 |---|---|---|
@@ -1838,7 +1915,7 @@ También se puede forzar sin tocar el `.env`: `ACCESO=mi-ip bash aws/desplegar.s
 > una razón más para ejecutar `aws/apagar.sh` en cuanto la evaluación termine. El script lo avisa
 > por pantalla cada vez que abre el puerto a `0.0.0.0/0`.
 
-### 6.3 Desplegar
+### 6.4 Desplegar
 
 Con `bash aws/acceso.sh` en verde y el `.env` relleno:
 
@@ -1913,7 +1990,7 @@ silenciar la salida**, para que aparezca el error de AWS en vez de un escueto c�
 > de cada intento bastó con comprobar qué existía ya y relanzar: el script es idempotente, así que
 > reaprovechó las imágenes ya subidas en vez de reconstruirlas.
 
-### 6.4 Comprobar
+### 6.5 Comprobar
 
 La URL del despliegue, la que imprime el paso 10:
 
@@ -1922,7 +1999,7 @@ http://13.53.136.56:8000
 ```
 
 Es **HTTP y no HTTPS**, y lleva una IP en vez de un nombre, por lo que explica
-[§6.2](#62-qué-cambia-respecto-a-azure-y-por-qué): sin balanceador no hay dónde poner un
+[§6.3](#63-qué-cambia-respecto-a-azure-y-por-qué): sin balanceador no hay dónde poner un
 certificado. El navegador avisa con un «No es seguro» que **no es un fallo del despliegue**, es la
 consecuencia de la decisión de coste. El acceso es **público** (`0.0.0.0/0`), así que la URL se
 puede abrir desde cualquier sitio mientras la tarea esté encendida.
@@ -2063,7 +2140,7 @@ comprobar que **el desplegable tiene un solo modelo** y mantener una conversaci�
 con el enlace a la traza de LangFuse. Eso demuestra, en una sola captura, el despliegue, el
 `CLOUD=aws`, las herramientas por MCP y la observabilidad.
 
-### 6.5 Despliegue continuo con GitHub Actions
+### 6.6 Despliegue continuo con GitHub Actions
 
 [`cd-aws.yml`](../.github/workflows/cd-aws.yml) es el gemelo de [`cd.yml`](../.github/workflows/cd.yml):
 mismo disparador (`workflow_run` sobre la CI de `main`), misma condición de «solo si la CI salió
@@ -2074,7 +2151,7 @@ verde y nunca desde un *pull request*», y misma etiqueta de imagen (el SHA cort
 | # | Qué | Por qué |
 |---|---|---|
 | 1 | Un **proveedor OIDC** `token.actions.githubusercontent.com` | Es lo que hace que AWS se fíe de los tokens que firma GitHub. **Uno por cuenta**: si ya existe de otro proyecto, se reutiliza |
-| 2 | Un **rol** con una *trust policy* que exija `sub = repo:TU-REPO:ref:refs/heads/main` | Sin esa condición **cualquier repositorio de GitHub** podría pedir el rol: el proveedor por sí solo no distingue de quién es el token |
+| 2 | Un **rol** con una *trust policy* que exija un `sub` concreto | Sin esa condición **cualquier repositorio de GitHub** podría pedir el rol: el proveedor por sí solo no distingue de quién es el token. Pero el `sub` no es el que uno escribiría de memoria: ver más abajo |
 | 3 | Una **política de permisos** en ese rol | Lo justo: subir las dos imágenes, registrar una revisión, mover *ese* servicio y pasar *ese* rol de ejecución |
 
 Y en GitHub, **un secreto y dos variables**: `AWS_ROLE_ARN`, `AWS_REGION` y `AWS_NOMBRE`.
@@ -2111,9 +2188,11 @@ Así **la fuente de verdad de la configuración sigue siendo `aws/desplegar.sh`*
 puertos y el `healthCheck` no se repiten en el workflow, se heredan. Si se escribieran otra vez
 aquí, acabarían divergiendo.
 
-**3. La comprobación final no puede ser un `curl`.** El grupo de seguridad solo deja entrar a la
-IP del alumno, así que un runner de GitHub **nunca** podrá llamar a `/salud`. En Azure el workflow
-termina con un `curl` a la URL pública; aquí eso fallaría siempre.
+**3. La comprobación final no es un `curl`.** En Azure el workflow termina llamando a la URL
+pública, que no cambia nunca. Aquí la IP **cambia en cada despliegue**
+([§6.7](#67-parar-rearrancar-y-borrar)), así que el workflow tendría que averiguarla antes de
+poder llamarla; y si el grupo de seguridad estuviera cerrado a una sola IP —que es la otra
+opción que ofrece `aws/desplegar.sh`— el runner no podría entrar en absoluto.
 
 La solución es darle la vuelta: que **el `/salud` lo haga el propio contenedor**. La definición de
 tarea lleva un `healthCheck` que llama a `http://localhost:8000/salud` desde dentro, y ECS marca
@@ -2130,6 +2209,62 @@ aplicación por dentro.
 > revisión, apunta el servicio a ella y **termina en verde sin encender nada**. Encender una tarea
 > desde la CI costaría dinero sin que nadie lo haya pedido.
 
+#### El `sub` que llega no es el que uno escribe · evidencia 10
+
+La primera ejecución del CD falló en el primer paso, antes de construir nada:
+
+```
+Error: Could not assume role with OIDC: Not authorized to perform sts:AssumeRoleWithWebIdentity
+```
+
+El mensaje no dice qué condición ha fallado —a propósito: STS no revela si el rol existe, si el
+`aud` no cuadra o si el `sub` no cuadra—, así que mirar la política no sirve de nada: parecía
+correcta. Lo que sí lo dice es **CloudTrail**, que registra también las llamadas denegadas:
+
+```bash
+aws cloudtrail lookup-events \
+  --lookup-attributes AttributeKey=EventName,AttributeValue=AssumeRoleWithWebIdentity \
+  --max-results 1 --query 'Events[].CloudTrailEvent' --output text
+```
+
+Dentro del evento, en `userIdentity.principalId`, estaba el `sub` que GitHub había firmado de
+verdad:
+
+```
+repo:jlmartinez1981@32776138/thepower-ai-engineer-final-project@1488334093:ref:refs/heads/main
+```
+
+Y la política exigía este otro:
+
+```
+repo:jlmartinez1981/thepower-ai-engineer-final-project:ref:refs/heads/main
+```
+
+**GitHub ya no firma el `sub` solo con los nombres: mete también los identificadores numéricos**,
+con la forma `propietario@id/repositorio@id`. El motivo es bueno —los nombres se pueden cambiar,
+y un repositorio renombrado heredaría los permisos del que tenía antes ese nombre; los IDs no se
+reciclan— pero rompe la receta que repiten casi todos los tutoriales de OIDC, que es exactamente
+la que había escrito.
+
+El arreglo es admitir las dos formas, y `aws/conectar_github.sh` lo hace solo: consulta la API
+pública de GitHub para obtener los dos IDs y los mete en la condición.
+
+```json
+"token.actions.githubusercontent.com:sub": [
+  "repo:jlmartinez1981/thepower-ai-engineer-final-project:ref:refs/heads/main",
+  "repo:jlmartinez1981@32776138/thepower-ai-engineer-final-project@1488334093:ref:refs/heads/main"
+]
+```
+
+Una lista dentro de `StringEquals` es un **O**: vale cualquiera de las dos. Y siguen siendo
+literales exactos, no comodines: la puerta sigue abierta solo para este repositorio y esta rama.
+La tentación, al no saber qué falla, es poner `StringLike` con `repo:mi-usuario/*` y seguir
+adelante; eso habría funcionado, y habría dejado abierto el rol a **cualquier rama de cualquier
+repositorio propio**, incluida una rama que abra un colaborador.
+
+> **La lección no es la de los IDs, es la del diagnóstico.** Un `AccessDenied` de STS es mudo por
+> diseño, y leer la política otra vez no lo rompe: hay que ir a CloudTrail a ver qué llegó.
+
 #### El aviso de la rama
 
 Igual que `cd.yml`, este workflow escucha **`main`**, y la condición del paso 2 de
@@ -2138,15 +2273,69 @@ Igual que `cd.yml`, este workflow escucha **`main`**, y la condición del paso 2
 el más difícil de diagnosticar, porque AWS devuelve un error de credenciales que no menciona la
 rama por ningún lado.
 
-### 6.6 Coste y apagado
+### 6.7 Parar, rearrancar y borrar
 
 Fargate con 2 vCPU y 4 GB en `eu-north-1` sale por **unos 0,10 USD/hora**, es decir ~2,4 USD al
-día si se deja encendido. No es mucho, pero **no se para solo**:
+día si se deja encendido. No es mucho, pero **no se para solo**: a diferencia de Azure Container
+Apps, aquí no hay `--min-replicas 0`. Hay que apagarlo a mano, y para eso están los dos scripts.
+
+#### Parar sin borrar nada
 
 ```bash
-bash aws/apagar.sh      # 0 tareas: Fargate deja de cobrar en segundos, lo demás sigue creado
-bash aws/apagar.sh 1    # vuelve a encenderlo en ~1 minuto, con IP nueva
-bash aws/limpiar.sh     # borra TODO y comprueba que no queda nada
+bash aws/apagar.sh
+```
+
+Pone el servicio a **cero tareas**. No borra nada: es un «pausa», no un «deshacer».
+
+| Qué | Al apagar |
+|---|---|
+| La tarea de Fargate | **se para** → deja de cobrar en segundos |
+| Cluster, servicio y definiciones de tarea | se quedan |
+| Las dos imágenes en ECR | se quedan — **no hay que reconstruir ni volver a subir nada** |
+| Secreto, rol de ejecución, grupo de logs, grupo de seguridad | se quedan |
+| La IP pública | **se pierde** |
+
+#### Volver a arrancar
+
+```bash
+bash aws/apagar.sh 1
+```
+
+El `1` es el número de tareas que se quieren. Tarda **alrededor de un minuto**: el script espera a
+`services-stable`, busca la interfaz de red de la tarea nueva y **imprime la URL**. No reconstruye
+ni vuelve a subir imágenes, porque ya están en ECR.
+
+> **La URL cambia en cada arranque.** Esto es lo que hay que tener presente, y lo que más
+> desconcierta si no se sabe: la IP pública **no es del servicio, es de la tarea**. Cada vez que
+> la tarea muere y nace otra —al apagar y encender, pero también cuando la CD despliega una
+> revisión nueva— AWS le asigna **una dirección distinta**. La que figura en la cabecera de este
+> documento es la de una ejecución concreta; si el servicio se ha apagado desde entonces, ya no
+> vale.
+>
+> La causa es la decisión de [§6.3](#63-qué-cambia-respecto-a-azure-y-por-qué): sin balanceador no
+> hay nada delante que mantenga una dirección estable. En Azure la URL de la Container App es
+> siempre la misma aunque el contenedor se apague y se encienda, porque el *ingress* está delante.
+> Aquí lo que escala a cero y lo que tiene la dirección son la misma cosa.
+>
+> **Por eso el script imprime la URL nueva al terminar**: es la única forma fiable de saberla. Si
+> en algún momento hiciera falta una dirección fija, las opciones son un ALB (~18 €/mes, lo que se
+> quiso evitar) o una IP elástica, y ninguna de las dos compensa en una demo.
+
+Si la URL se pierde, se recupera sin volver a desplegar:
+
+```bash
+P="--profile thepower --region eu-north-1"; N=gastos-jlmartinez
+T=$(aws $P ecs list-tasks --cluster $N --service-name $N-api --query 'taskArns[0]' --output text)
+E=$(aws $P ecs describe-tasks --cluster $N --tasks $T \
+      --query "tasks[0].attachments[0].details[?name=='networkInterfaceId'].value | [0]" --output text)
+aws $P ec2 describe-network-interfaces --network-interface-ids $E \
+  --query 'NetworkInterfaces[0].Association.PublicIp' --output text
+```
+
+#### Borrarlo todo
+
+```bash
+bash aws/limpiar.sh
 ```
 
 **`apagar.sh` para Fargate, que es el 95 % del gasto, pero no lo para todo.** Siguen contando dos
@@ -2235,7 +2424,7 @@ proyecto-final/
 │   └── Dockerfile
 ├── azure/                    desplegar.sh · conectar_github.sh · apagar.sh
 ├── aws/                      acceso.sh · desplegar.sh · conectar_github.sh · apagar.sh · limpiar.sh
-├── .github/workflows/        ci.yml (ruff + pytest + secretos) · cd.yml (build + deploy)
+├── .github/workflows/        ci.yml (ruff + pytest + secretos) · cd-aws.yml (activo) · cd.yml (manual)
 └── entregable/               la entrega
     ├── jlmartinez_entrega_proyecto_final.md    este documento
     ├── *.py  *.png           los cuatro diagramas y sus generadores
@@ -2258,11 +2447,12 @@ proyecto-final/
 | Respuestas muy lentas la primera vez | Ollama carga el modelo en memoria | Normal: la segunda es mucho más rápida |
 | Error de conexión intermitente contra Neon | Neon duerme las conexiones inactivas | Ya está contemplado: `rag.py` reconecta y el pool valida con `check_connection` |
 | `ruff format --check` falla en la CI | Formato | `ruff format .` y vuelve a commitear |
-| `aws: [ERROR]: Unknown options: -o, json` | `-o` es de la CLI de **Azure**; `aws` usa `--output` | Ver [§6.3](#63-desplegar): es el error típico al adaptar un script de `azure/` |
+| `aws: [ERROR]: Unknown options: -o, json` | `-o` es de la CLI de **Azure**; `aws` usa `--output` | Ver [§6.4](#64-desplegar): es el error típico al adaptar un script de `azure/` |
 | `Your session has expired` en cualquier comando `aws` | Las credenciales de SSO son temporales | `bash aws/acceso.sh` |
 | El despliegue en AWS crea recursos en la cuenta equivocada | El perfil de la CLI es un **nombre**, no una cuenta: puede reapuntarse | No puede pasar: los cuatro scripts comparan la identidad con `AWS_ACCOUNT_ID` y paran. Si para, `bash aws/acceso.sh` dice por qué |
 | La CD a AWS falla al pedir credenciales, sin mencionar la rama | El `sub` del token OIDC no coincide con la condición del rol | La rama tiene que ser `main`. `git branch -M main`, o relanza `conectar_github.sh` con `RAMA=master` |
-| El `curl` final de la CD a AWS nunca responde | El runner de GitHub no está en tu IP y el *security group* solo te deja a ti | No hay tal `curl`: la comprobación la hace el `healthCheck` del contenedor ([§6.5](#65-despliegue-continuo-con-github-actions)) |
+| El `curl` final de la CD a AWS nunca responde | La IP cambia en cada despliegue, y el *security group* puede estar cerrado | No hay tal `curl`: la comprobación la hace el `healthCheck` del contenedor ([§6.6](#66-despliegue-continuo-con-github-actions)) |
+| `Not authorized to perform sts:AssumeRoleWithWebIdentity` | El `sub` que firma GitHub lleva los IDs numéricos, y la *trust policy* solo admite la forma con nombres | Relanzar `aws/conectar_github.sh`, que admite las dos formas. El diagnóstico está en CloudTrail, no en el log de GitHub ([§6.6](#66-despliegue-continuo-con-github-actions)) |
 
 ---
 

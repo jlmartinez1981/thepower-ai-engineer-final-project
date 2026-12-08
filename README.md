@@ -35,7 +35,7 @@
 | Trazas | S6 | LangFuse |
 | Tests, ruff, secretos, CI | S18 | `.github/workflows/ci.yml` |
 | Contenedores y nube | S16 | `agente/Dockerfile`, `mcp/Dockerfile`, `azure/` |
-| **CD: despliegue automático** | S20 | `.github/workflows/cd.yml` |
+| **CD: despliegue automático** | S20 | `.github/workflows/cd-aws.yml` (activo) · `cd.yml` (Azure, hoy solo a mano) |
 
 ### Qué contesta
 
@@ -74,7 +74,8 @@ proyecto-final/
 │   └── limpiar.sh         lo borra TODO, pieza por pieza
 ├── .github/workflows/
 │   ├── ci.yml             en cada push: ruff + pytest de las dos piezas + secretos
-│   ├── cd.yml             si la CI sale verde: construye y despliega en Azure
+│   ├── cd-aws.yml         si la CI sale verde: construye, sube a ECR y mueve el servicio de Fargate
+│   ├── cd.yml             el mismo trabajo en Azure. Disparador automático quitado: solo "Run workflow"
 │   └── cd-aws.yml         lo mismo, pero a ECR + ECS/Fargate
 ├── entregable/            la documentación del proyecto y sus diagramas
 └── .env.example           la plantilla de tus claves
@@ -183,6 +184,8 @@ Imprime tres valores. Guárdalos como Secrets del repositorio: `AZURE_CLIENT_ID`
 
 Desde ahí: **push → CI verde → `cd.yml` construye las imágenes con la etiqueta del commit → actualiza las dos apps → comprueba `/salud`**. Si la CI sale roja, no se despliega nada.
 
+> ⚠️ **`cd.yml` ya no se lanza solo.** Los créditos de Azure caducan a los 30 días y con ellos la suscripción; desde ese momento `azure/login` falla y el workflow sale en rojo en cada push aunque el código esté bien. Un aspa roja que no significa nada enseña a ignorar el aspa, así que se le ha quitado el `workflow_run` — las cuatro líneas siguen comentadas en el fichero, listas para devolverlas. Sigue lanzable a mano desde *Actions → CD → Run workflow*. El despliegue automático vivo es el de AWS.
+
 ¿Por qué no hay contraseña de Azure en GitHub? Por **OIDC**: Azure confía en los tokens que GitHub firma para la rama `main` de *este* repositorio. Además, la identidad solo puede tocar el grupo `rg-tienda-final`.
 
 ## Paso 5 bis · O desplegarlo en AWS
@@ -192,9 +195,12 @@ Segundo destino, por si los créditos de Azure caducan o la cuota de Azure OpenA
 ```bash
 bash aws/acceso.sh        # login + comprueba perfil, identidad y permisos
 bash aws/desplegar.sh     # ECR → build → push → Secrets Manager → ECS/Fargate
-bash aws/apagar.sh        # 0 tareas: Fargate NO escala a cero solo
+bash aws/apagar.sh        # PARAR: 0 tareas. Fargate NO escala a cero solo. No borra nada
+bash aws/apagar.sh 1      # REARRANCAR: ~1 minuto. Imprime la URL nueva
 bash aws/limpiar.sh       # lo borra todo
 ```
+
+> ⚠️ **La URL cambia cada vez que se rearranca.** La IP pública es de la tarea, no del servicio: sin balanceador no hay nada delante que mantenga una dirección estable. Por eso `apagar.sh 1` la imprime al terminar.
 
 Y la CD, una sola vez: `REPO=jlmartinez1981/thepower-ai-engineer-final-project bash aws/conectar_github.sh`. Crea el proveedor OIDC, un rol que solo confía en la rama `main` de este repositorio, y la política mínima; imprime el Secret `AWS_ROLE_ARN` y las Variables `AWS_REGION` y `AWS_NOMBRE`. Sin ninguna `AWS_SECRET_ACCESS_KEY` en GitHub.
 
@@ -226,7 +232,8 @@ Borra el grupo de recursos entero y comprueba que no queda nada. El entorno de C
 | `relation "gastos_fragmentos" does not exist` | Falta indexar: `.venv/bin/python rag.py --indexar` |
 | El desplegable ofrece un modelo que no existe allí | Falta `CLOUD` en el entorno: `/salud` lo devuelve, comprueba que no diga `local` en la nube |
 | `ModuleNotFoundError` al arrancar en local | El entorno virtual no está activo: usa `.venv/bin/python` |
-| La CD falla en «Entrar en Azure» | Faltan los 3 Secrets de Azure o el repo no coincide con el de `conectar_github.sh` |
+| La CD falla en «Entrar en Azure» | Faltan los 3 Secrets de Azure, o los créditos caducaron y ya no hay suscripción |
+| La CD de AWS falla con `Not authorized to perform sts:AssumeRoleWithWebIdentity` | GitHub firma el `sub` con los IDs numéricos (`usuario@id/repo@id`). Relanza `aws/conectar_github.sh`, que admite las dos formas |
 | La CI sale roja en `secretos` | Faltan los Secrets de LangFuse o la variable `LANGFUSE_HOST` |
 
 Más casos, con su diagnóstico, en [`entregable/jlmartinez_entrega_proyecto_final.md`](entregable/jlmartinez_entrega_proyecto_final.md#9-problemas-frecuentes).

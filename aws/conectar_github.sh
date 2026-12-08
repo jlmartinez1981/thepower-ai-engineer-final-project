@@ -41,6 +41,26 @@ fi
 echo "== 2. Confianza: solo los tokens de GitHub para la rama $RAMA de $REPO"
 # El "sub" es lo que de verdad cierra la puerta. Sin la condicion, CUALQUIER repositorio de
 # GitHub podria pedir este rol: el proveedor por si solo no distingue de quien es el token.
+#
+# OJO: GitHub ya no firma ese "sub" solo con los nombres. Manda tambien los identificadores
+# inmutables, con la forma propietario@id/repositorio@id, que son los que sobreviven a un
+# renombrado del repositorio. Si el rol solo admite la forma con nombres, STS contesta
+# "Not authorized to perform sts:AssumeRoleWithWebIdentity" y el CD se para en el primer
+# paso sin mas explicacion. Se admiten las dos formas; siguen siendo literales exactos, no
+# comodines, asi que la puerta sigue abierta solo para este repositorio y esta rama.
+SUB_NOMBRES="repo:$REPO:ref:refs/heads/$RAMA"
+IDS=$(curl -fsS "https://api.github.com/repos/$REPO" 2>/dev/null | python3 -c "
+import json, sys
+d = json.load(sys.stdin)
+print('%s@%s/%s@%s' % (d['owner']['login'], d['owner']['id'], d['name'], d['id']))
+" 2>/dev/null) || IDS=""
+if [ -n "$IDS" ]; then
+  SUBS="[\"$SUB_NOMBRES\", \"repo:$IDS:ref:refs/heads/$RAMA\"]"
+else
+  SUBS="\"$SUB_NOMBRES\""
+  echo "   AVISO: la API publica de GitHub no ha contestado. Solo se admite la forma con"
+  echo "          nombres, y es probable que el CD falle al pedir credenciales."
+fi
 CONFIANZA=$(cat <<JSON
 {
   "Version": "2012-10-17",
@@ -51,7 +71,7 @@ CONFIANZA=$(cat <<JSON
     "Condition": {
       "StringEquals": {
         "$EMISOR:aud": "sts.amazonaws.com",
-        "$EMISOR:sub": "repo:$REPO:ref:refs/heads/$RAMA"
+        "$EMISOR:sub": $SUBS
       }
     }
   }]
@@ -65,7 +85,10 @@ else
     --description "Despliegue desde GitHub Actions ($REPO)" \
     --max-session-duration 3600 --tags Key=Proyecto,Value="$NOMBRE" >/dev/null
 fi
-echo "   sub permitido: repo:$REPO:ref:refs/heads/$RAMA"
+echo "   sub permitido: $SUB_NOMBRES"
+if [ -n "$IDS" ]; then
+  echo "   sub permitido: repo:$IDS:ref:refs/heads/$RAMA  (el que llega de verdad)"
+fi
 
 echo "== 3. Permisos: lo justo para subir dos imagenes y mover el servicio"
 # Tres de las acciones de ECS no admiten permisos por recurso (AWS solo acepta "*" en ellas);
