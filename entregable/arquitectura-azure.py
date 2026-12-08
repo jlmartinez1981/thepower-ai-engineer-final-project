@@ -95,7 +95,7 @@ etiq(9.62, 4.26, "http://mcp-tienda", VERDE)
 
 ax.plot([0.35, 15.65], [2.05, 2.05], color="#24324f", linewidth=1.2, zorder=0)
 
-caja(0.35, 0.42, 3.50, 1.30, "GitHub · CI", ["ruff + pytest (42)", "+ smoke de secretos"],
+caja(0.35, 0.42, 3.50, 1.30, "GitHub · CI", ["ruff + pytest (48)", "+ smoke de secretos"],
      color=NARANJA, ts=13.2, sesion="S18")
 caja(4.20, 0.42, 3.50, 1.30, "GitHub · CD", ["si la CI sale verde,", "construye y despliega"],
      color=NARANJA, ts=13.2, sesion="S20")

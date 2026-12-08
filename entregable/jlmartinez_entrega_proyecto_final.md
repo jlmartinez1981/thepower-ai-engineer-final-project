@@ -4,9 +4,12 @@
 empresa ficticia: consulta el estado de sus notas de gasto, convierte importes a otras divisas,
 responde con la política de gastos y viajes, y recuerda cada conversación.
 
-Este documento explica **qué es el proyecto, cómo está construido y cómo levantarlo en local**
-paso a paso, y recoge la batería de comprobaciones que respalda la memoria. Para el despliegue en
-Azure y la CI/CD, ver el [README raíz](../README.md).
+Este documento explica **qué es el proyecto, cómo está construido, cómo levantarlo en local y
+cómo desplegarlo en las dos nubes** paso a paso, y recoge la batería de comprobaciones que lo
+respalda. Son tres destinos con el mismo código y distintas variables de entorno:
+**local** ([§3](#3-instalación-del-entorno-local-paso-a-paso)),
+**Azure** ([§5](#5-despliegue-en-azure-paso-a-paso)) y
+**AWS** ([§6](#6-despliegue-en-aws-paso-a-paso)), que es donde está vivo hoy.
 
 | | |
 |---|---|
@@ -14,9 +17,9 @@ Azure y la CI/CD, ver el [README raíz](../README.md).
 | **Entrega** | Sesión 20 · Proyecto final |
 | **Fecha** | 8 de diciembre de 2026 |
 | **Repositorio** | <https://github.com/jlmartinez1981/thepower-ai-engineer-final-project> |
-| **Desplegado en** | AWS · <http://13.53.136.56:8000> *(ECS/Fargate en `eu-north-1`, acceso público. La IP cambia en cada arranque de la tarea: ver [§6.7](#67-parar-rearrancar-y-borrar))* |
-| **Paquetes** | `agente/` + `mcp/` + `azure/` + `.github/workflows/` |
-| **Evidencias** | 28 capturas y 4 diagramas en [`entregable/`](.) |
+| **Desplegado en** | AWS · <http://13.49.227.72:8000> *(ECS/Fargate en `eu-north-1`, acceso público. **La IP cambia en cada despliegue y en cada arranque**: si no responde, ver [§6.7](#67-parar-rearrancar-y-borrar) para recuperar la actual)* |
+| **Paquetes** | `agente/` + `mcp/` + `azure/` + `aws/` + `.github/workflows/` |
+| **Evidencias** | 31 capturas y 5 diagramas en [`entregable/`](.) |
 
 ---
 
@@ -31,7 +34,7 @@ Azure y la CI/CD, ver el [README raíz](../README.md).
   - [2.4 Decisión de diseño: el LLM propone, el código dispone](#24-decisión-de-diseño-el-llm-propone-el-código-dispone)
   - [2.5 Tres cerebros, un grafo: elegir el modelo desde la web](#25-tres-cerebros-un-grafo-elegir-el-modelo-desde-la-web)
   - [2.6 El servidor MCP](#26-el-servidor-mcp)
-  - [2.7 El mismo grafo en Azure](#27-el-mismo-grafo-en-azure)
+  - [2.7 El mismo grafo en las dos nubes](#27-el-mismo-grafo-en-las-dos-nubes)
   - [2.8 Persistencia en Neon · qué tablas se crean](#28-persistencia-en-neon--qué-tablas-se-crean)
   - [2.9 Cómo se recuerda cada hilo, paso a paso](#29-cómo-se-recuerda-cada-hilo-paso-a-paso)
   - [2.10 Cambiar de dominio sin tocar el grafo](#210-cambiar-de-dominio-sin-tocar-el-grafo)
@@ -109,14 +112,24 @@ El proyecto se desarrolla con estos recursos, que condicionan las decisiones de 
 | **AWS** | 180 € | — |
 | **Google AI (Gemini)** | capa gratuita | — |
 
-**Azure es el destino del despliegue** y los 200 € cubren de sobra lo que consume el proyecto
-(ver la tabla de costes del [README raíz](../README.md)), pero la ventana de **30 días** es la
-restricción real: marca la fecha límite de la demo. El único coste fijo es el registro de
-imágenes (ACR Basic, unos pocos euros al mes), así que conviene ejecutar
+**Azure fue el primer destino** y los 200 € cubren de sobra lo que consume el proyecto, pero la
+ventana de **30 días** es la restricción real, y no es una advertencia teórica: cuando los
+créditos caducan, la suscripción se va con ellos y el despliegue continuo empieza a fallar en el
+primer paso ([§5.6](#56-despliegue-continuo-con-github-actions)). El único coste fijo mientras
+dura es el registro de imágenes (ACR Basic, unos pocos euros al mes), así que conviene ejecutar
 [`azure/apagar.sh`](../azure/apagar.sh) en cuanto la evaluación termine.
 
-Los créditos de **AWS** no los usa la arquitectura actual: no hay ningún componente desplegado
-allí. Quedan como alternativa si hiciera falta un plan B tras la caducidad de Azure.
+**AWS es el destino vivo**, y existe precisamente por eso. Los 180 € no caducan en 30 días, la
+cuenta es propia, y con `CLOUD=aws` el modelo es Gemini, que tiene capa gratuita: ninguna de las
+tres piezas depende de un crédito con fecha. Ahí está desplegado el asistente al que apunta la
+cabecera de este documento, y ahí está el despliegue continuo que funciona
+([§6](#6-despliegue-en-aws-paso-a-paso)).
+
+> **Las dos nubes están documentadas enteras, y a propósito.** Azure no se ha borrado al mover el
+> despliegue: el código es el mismo, los scripts siguen ahí y la sección 5 sigue siendo válida el
+> día que haya una suscripción con créditos. Lo que demuestra tener las dos no es «saber AWS» ni
+> «saber Azure», sino que **la aplicación no está casada con ninguna**: lo único que cambia entre
+> una y otra son variables de entorno ([§7](#7-variables-de-entorno)).
 
 **El modelo tiene siempre una alternativa gratuita**, y eso es lo que de verdad quita riesgo al
 calendario. De hecho tiene dos, y las dos están disponibles **desde el desplegable de la web**
@@ -183,8 +196,8 @@ Siete módulos, ninguno de más de 200 líneas, cada uno con una responsabilidad
 | [`rag.py`](../agente/rag.py) | 110 | El **RAG**. `trocear()` (un fragmento = una regla), `embedding()` (MiniLM, 384 dims), `indexar()` (crea la tabla, la vacía y la rellena) y `recuperar()` (top-k por coseno, con reintento si Neon cerró la conexión). También `MODELO_EMB`, que es lo que fija la dimensión del vector |
 | [`herramientas.py`](../agente/herramientas.py) | 25 | El **cliente MCP**. `llamar_tool()`, que es un `tools/call` síncrono y devuelve `(texto, milisegundos)`. Todo el acoplamiento con el otro paquete cabe aquí: una URL |
 | [`config.py`](../agente/config.py) | 113 | El **único sitio que lee el entorno**. `crear_llm(modelo)` (Azure OpenAI, Gemini u Ollama) y `modelos()`, que arma la lista del desplegable; los flags `AZURE_OPENAI` y `GEMINI`; `CLOUD`, que dice en qué proveedor corre esto; las constantes `MODELO`, `MODELO_AZURE`, `MODELO_OLLAMA`, `MODELO_GEMINI`, `MCP_URL`, `DATABASE_URL`, `TABLA_RAG`; y `faltan()` / `langfuse_activo()`, que informan sin imprimir jamás un valor |
-| [`web.py`](../agente/web.py) | 89 | La **capa HTTP**. `ciclo_de_vida()` (el *lifespan*: abre el pool a Neon, llama a `setup()` y compila el grafo **una sola vez**), el modelo `Mensaje` de Pydantic con sus límites —incluido `modelo`, que se valida contra `config.modelos()` antes de usarlo—, y las tres rutas `/`, `/api/chat` y `/salud` |
-| [`static/index.html`](../agente/static/index.html) | 201 | La **interfaz**, sin framework ni build. Genera el `thread_id` y lo guarda en `localStorage`, rellena el desplegable de modelos con lo que le dice `/salud`, pinta los chips de ruta y modelo, y el panel plegable con `datos` y el enlace a la traza |
+| [`web.py`](../agente/web.py) | 180 | La **capa HTTP**. `ciclo_de_vida()` (el *lifespan*: abre el pool a Neon, llama a `setup()` y compila el grafo **una sola vez**), el modelo `Mensaje` de Pydantic con sus límites —incluido `modelo`, que se valida contra `config.modelos()` antes de usarlo—, las rutas `/`, `/api/chat`, `/salud` y las dos del historial (`/api/hilos` y `/api/hilos/{hilo}`), y las funciones puras `conversacion()` y `titulo_de()`, que traducen los mensajes guardados a lo que pinta el navegador |
+| [`static/index.html`](../agente/static/index.html) | 313 | La **interfaz**, sin framework ni build. Genera el `thread_id` y lo guarda en `localStorage`, rellena el desplegable de modelos con lo que le dice `/salud`, pinta los chips de ruta y modelo, el panel plegable con `datos` y el enlace a la traza, y el **cajón de conversaciones guardadas** |
 
 Y cuatro carpetas:
 
@@ -192,7 +205,7 @@ Y cuatro carpetas:
 |---|---|
 | [`docs/`](../agente/docs/) | El corpus del RAG: `dietas.txt` (6 reglas), `viajes.txt` (7), `justificantes.txt` (5), `reembolsos.txt` (5) = **23** |
 | [`scripts/`](../agente/scripts/) | `check_langfuse.py`, el *smoke test* de secretos que ejecuta la CI; y `bbdd/neon_esquema.sql`, el DDL completo |
-| [`tests/`](../agente/tests/) | **34 tests**: 9 de `test_router.py`, 22 de `test_config.py` (el interruptor del LLM y qué modelos ofrece cada valor de `CLOUD`), 3 de `test_grafo.py` (con LLM falso y memoria en RAM) |
+| [`tests/`](../agente/tests/) | **40 tests**: 9 de `test_router.py`, 22 de `test_config.py` (el interruptor del LLM y qué modelos ofrece cada valor de `CLOUD`), 3 de `test_grafo.py` (con LLM falso y memoria en RAM) y 6 de `test_web.py` (la traducción de los mensajes guardados, incluida la lista de bloques de Gemini) |
 | `Dockerfile` | La imagen. El orden de capas es deliberado: primero `torch` solo-CPU, luego el resto, y el modelo de embeddings **se descarga al construir**, no en la primera pregunta |
 
 #### El paquete `mcp/` · el servidor de herramientas
@@ -369,7 +382,7 @@ arrancarlo con esa variable.
 El logging es estructurado: una línea JSON por evento, siempre a **stderr**, porque en stdio
 stdout pertenece al protocolo JSON-RPC ([`logs.py`](../mcp/logs.py)).
 
-### 2.7 El mismo grafo en Azure
+### 2.7 El mismo grafo en las dos nubes
 
 ![Arquitectura en Azure](arquitectura-azure.png)
 
@@ -385,6 +398,30 @@ y Gemini. Es el mismo contenedor y la misma página: solo cambian las variables 
 > Los nombres de los recursos de Azure (`rg-tienda-final`, `chatbot-tienda`, `mcp-tienda`) son
 > anteriores al cambio de dominio. Se mantienen a propósito: renombrarlos obligaría a rehacer la
 > identidad federada de GitHub y los Secrets del repositorio, sin ganar nada funcional.
+
+Y el mismo grafo otra vez, en AWS, que es donde está desplegado hoy:
+
+![Arquitectura en AWS](arquitectura-aws.png)
+
+Poner los dos diagramas uno encima del otro es la mejor forma de ver qué es del proyecto y qué es
+del proveedor. **Las cajas de dentro no se mueven**: la web, el grafo, el router, el RAG y los
+nodos de MCP son idénticos, y el código fuente que los dibuja es el mismo fichero. Lo que cambia
+está todo en el borde:
+
+| | Azure | AWS |
+|---|---|---|
+| Unidad que se despliega | **Dos** Container Apps independientes | **Una** tarea de Fargate con **dos contenedores** |
+| Cómo se hablan el chatbot y el MCP | `http://mcp-tienda`, *ingress* interno | `http://localhost:8001`, **el mismo espacio de red** |
+| Dirección pública | Nombre estable con HTTPS | IP de la tarea, HTTP, y **cambia en cada arranque** |
+| Dónde viven los secretos | Secretos de la Container App | Un secreto JSON en Secrets Manager |
+| Modelo por defecto | `gpt-4.1-mini` **y** Gemini en el desplegable | **Solo** Gemini (`CLOUD=aws`) |
+
+El tercer punto es el que más se nota al usarlo, y el segundo el que más dice de la arquitectura:
+en AWS los dos contenedores **comparten el espacio de red de la tarea**, así que el MCP se alcanza
+por `localhost` y no necesita ningún puerto publicado. Es más barato y más cerrado que la versión
+de Azure —desde internet el servidor MCP sencillamente no existe— y no costó ni una línea de
+código: solo `MCP_URL`. El porqué de cada decisión está en
+[§6.3](#63-qué-cambia-respecto-a-azure-y-por-qué).
 
 ### 2.8 Persistencia en Neon · qué tablas se crean
 
@@ -434,7 +471,7 @@ todo lo demás.
 
 **0 · El hilo es la clave de todo.** Un `thread_id` identifica una conversación. En la web lo
 genera el navegador (`web-a1b2c3d4`) y lo guarda en `localStorage`
-([`static/index.html:95-98`](../agente/static/index.html#L95-L98)); por terminal es `--hilo`; por
+([`static/index.html:162-165`](../agente/static/index.html#L162-L165)); por terminal es `--hilo`; por
 API es el campo `hilo`. Viaja al grafo dentro de la config, nunca en el mensaje:
 
 ```python
@@ -515,6 +552,53 @@ SELECT DISTINCT channel FROM checkpoint_blobs ORDER BY 1;   -- messages, ultimo_
 > últimos** mensajes (`VENTANA` en [`agente.py:37`](../agente/agente.py#L37)). Son dos cosas
 > distintas a propósito: acotar el *prompt* no implica perder la conversación, y lo que queda fuera
 > de la ventana sigue en Neon y se puede recuperar con `--historial`.
+
+#### El historial de la web: no se guarda nada nuevo, solo se lee
+
+Durante casi todo el proyecto la web tuvo una asimetría incómoda: **el servidor recordaba y el
+navegador no**. El `thread_id` sobrevivía en `localStorage`, así que el agente seguía sabiendo
+quién eras después de un F5 —y eso es lo que demuestra la evidencia 4—, pero la pantalla aparecía
+en blanco. Había que preguntar algo para comprobar que la memoria seguía ahí.
+
+El cajón de **Conversaciones guardadas** cierra esa asimetría, y lo interesante es **lo que NO hizo
+falta para construirlo**: ni una tabla nueva, ni un campo nuevo en el estado, ni tocar el grafo.
+Todo estaba en `checkpoints` desde la sesión 9. Son dos rutas de lectura:
+
+| Ruta | Qué hace | Cuánto cuesta |
+|---|---|---|
+| `GET /api/hilos` | Lista las conversaciones, de la más reciente a la más antigua | Una consulta SQL + una de estado por hilo |
+| `GET /api/hilos/{hilo}` | Devuelve los mensajes de una, para volver a abrirla | ~0,12 s |
+
+La consulta que las ordena saca la fecha del propio checkpoint, sin descifrar ningún blob:
+
+```sql
+SELECT thread_id, MAX(checkpoint->>'ts') AS ts
+FROM checkpoints WHERE checkpoint_ns = '' GROUP BY thread_id ORDER BY ts DESC LIMIT 12;
+```
+
+El **título** de cada conversación es el primer mensaje que escribió la persona, y para sacarlo hay
+que leer los mensajes, que sí viven en los blobs. Ahí había dos caminos y el rápido era el malo:
+
+- Descifrar `checkpoint_blobs` a mano. Más rápido, y **atado al formato interno de LangGraph**: se
+  rompería en una actualización menor, sin aviso y sin test que lo detecte.
+- Llamar a `grafo.get_state()` una vez por hilo. Son ~0,2 s contra Neon cada una, así que el panel
+  se limita a **12 conversaciones** y abre en menos de dos segundos. Es la vía pública, y es la que
+  está puesta, con el motivo escrito en el código.
+
+Medido: 1,7 s para 9 hilos. El límite de 12 no es una restricción del producto, es el precio de no
+meter la mano en el formato de otro.
+
+**Lo que el historial no recupera** es el desplegable de «ver cómo lo ha resuelto»: la ruta, los
+datos y el enlace a la traza son del turno, no del estado, y el estado solo guarda los del último.
+Por eso una conversación recuperada lleva una línea que lo dice en vez de fingir que no existe:
+*«el detalle de cada turno queda en LangFuse»*. Ahí sí está todo, turno a turno.
+
+> **Un fallo que solo se ve mirando la página.** El cajón se escondía con el atributo `hidden`, que
+> pone `display: none`… salvo que otra regla con más peso diga lo contrario. Y la había:
+> `#historial { display: flex }`, un selector de `id`, que gana. Resultado: el panel se veía
+> **siempre**, tapando media pantalla. Ni `ruff` ni los 48 tests pueden detectar eso; apareció al
+> abrir la captura. Está arreglado con `#historial[hidden] { display: none; }` y el porqué anotado
+> en el CSS, porque es un error que se vuelve a cometer solo.
 
 ### 2.10 Cambiar de dominio sin tocar el grafo
 
@@ -768,8 +852,10 @@ las tablas `checkpoints*` la primera vez.
 
 ![Arranque de la web con uvicorn](capturas/web-arranque.png)
 
-Abre **http://localhost:8080**. En la cabecera, a la izquierda de «Nueva conversación», hay un
-**desplegable con los modelos disponibles**. En local, sin claves de Azure, muestra:
+Abre **http://localhost:8080**. Arriba del todo hay una franja con el logo de la escuela y el
+título del proyecto —es lo único de la página que no es la aplicación— y debajo, la cabecera del
+asistente: a la izquierda de «Historial» y «Nueva conversación» hay un **desplegable con los
+modelos disponibles**. En local, sin claves de Azure, muestra:
 
 - `llama3.1 · Ollama (local)` — el marcado por defecto, el del entorno
 - `gemini-3.5-flash-lite · Google AI (nube)` — solo si el `.env` tiene `GEMINI_API_KEY`
@@ -787,13 +873,32 @@ y **3,3 s** cuánto tardó —contra los ~30 s que tarda `llama3.1` en el portá
 pregunta—. El panel desplegado enseña el JSON que devolvió la *tool*, que es exactamente lo que el
 modelo tenía permitido usar, y debajo el enlace a la traza en LangFuse.
 
+#### Volver a una conversación anterior
+
+El botón **Historial** abre el cajón de conversaciones guardadas. No es una lista del navegador: es
+lo que hay en Neon, así que **aparece igual desde otro portátil**.
+
+![El cajón de conversaciones guardadas](capturas/web-historial.png)
+
+Cada entrada lleva el primer mensaje que escribió la persona como título, cuántos mensajes tiene y
+cuándo se tocó por última vez. Al pulsar una, la conversación vuelve a la pantalla entera:
+
+![Una conversación recuperada de la memoria](capturas/web-historial-recuperada.png)
+
+Y lo mismo pasa **al recargar la página**: antes aparecía en blanco aunque el agente siguiera
+recordando; ahora la pantalla y la memoria dicen lo mismo. El porqué de este diseño —y por qué el
+panel se limita a 12 conversaciones— está en
+[§2.9](#29-cómo-se-recuerda-cada-hilo-paso-a-paso).
+
 Endpoints:
 
 | Ruta | Qué hace |
 |---|---|
 | `GET /` | La página del chat |
 | `POST /api/chat` | `{"hilo", "mensaje", "modelo"}` → respuesta + ruta + datos + modelo + URL de la traza. `modelo` es opcional; si no está, usa el del entorno |
-| `GET /salud` | Health check (es lo que mira Azure) **y la lista de modelos** que rellena el desplegable |
+| `GET /api/hilos` | Las conversaciones guardadas: `hilo`, título, número de mensajes y fecha |
+| `GET /api/hilos/{hilo}` | Los mensajes de una conversación, para volver a abrirla |
+| `GET /salud` | Health check (es lo que miran Azure y ECS) **y la lista de modelos** que rellena el desplegable |
 
 ### 3.6 El agente por terminal
 
@@ -830,7 +935,7 @@ No necesitan red, ni LLM, ni base de datos: usan un LLM falso, memoria en RAM y 
 sobre las llamadas HTTP. Son los mismos que ejecuta la CI.
 
 ```bash
-# 34 tests del agente
+# 40 tests del agente
 cd agente
 .venv/bin/ruff check . && .venv/bin/ruff format --check . && .venv/bin/python -m pytest -v
 
@@ -858,7 +963,7 @@ antes de arrancar nada**: así se documenta el antes y el después.
 | 7 | El árbol de la traza en LangFuse | Observabilidad de cada nodo, con tiempos | S6 |
 | 8 | Ante algo ajeno a la política, dice que no lo sabe | El diseño anti-alucinación del *system prompt* | S14 |
 | 9 | Gemini y llama3.1 se turnan en el mismo hilo sin perder la memoria | El modelo es un parámetro del turno, no del grafo | S5, S20 |
-| 10 | 42 tests y `ruff` en verde | Calidad automatizada sin LLM, sin BD y sin red | S18 |
+| 10 | 48 tests y `ruff` en verde | Calidad automatizada sin LLM, sin BD y sin red | S18 |
 | 11 | `/salud` de las dos piezas | Health checks listos para la nube | S16 |
 
 ### 4.1 Estado inicial (antes de arrancar)
@@ -1155,7 +1260,7 @@ SELECT thread_id, count(*) AS checkpoints FROM checkpoints GROUP BY 1;
 > usa `--historial`.
 
 > **Recargar la página NO rompe el hilo.** El navegador guarda el `thread_id` en `localStorage`
-> ([`index.html:95-98`](../agente/static/index.html#L95-L98)), así que sobrevive a F5 e incluso a
+> ([`index.html:162-165`](../agente/static/index.html#L162-L165)), así que sobrevive a F5 e incluso a
 > cerrar y reabrir la pestaña. Lo único que genera un hilo nuevo es el botón **«Nueva
 > conversación»**. De hecho, recargar la página a propósito entre las dos preguntas es una
 > variante **más** convincente de la prueba: demuestra que el estado no estaba en la memoria del
@@ -1463,7 +1568,7 @@ cd agente && .venv/bin/ruff check . && .venv/bin/ruff format --check . && .venv/
 cd ../mcp  && .venv/bin/ruff check . && .venv/bin/ruff format --check . && .venv/bin/python -m pytest -v
 ```
 
-**34 + 8 = 42 tests** en verde sin LLM, sin base de datos y sin red.
+**40 + 8 = 48 tests** en verde sin LLM, sin base de datos y sin red.
 
 ### 4.12 Health checks · evidencia 11
 
@@ -1506,7 +1611,7 @@ Devuelve en un solo JSON la `respuesta`, la `ruta` elegida, los `datos` usados c
 
 Esta sección cubre el camino completo desde **no tener cuenta** hasta tener el chatbot servido por
 HTTPS. La arquitectura resultante está explicada en
-[§2.7](#27-el-mismo-grafo-en-azure); aquí se trata de ejecutarla.
+[§2.7](#27-el-mismo-grafo-en-las-dos-nubes); aquí se trata de ejecutarla.
 
 > **Léete antes [§5.2](#52-el-obstáculo-real-la-cuota-de-azure-openai).** Hay un requisito que
 > puede bloquear todo el despliegue y que conviene comprobar **antes** de invertir tiempo.
@@ -1651,7 +1756,7 @@ en local devuelve ahora otra cosa:
 
 **La misma imagen, distinto cerebro, y ni una línea de código diferente**: lo único que cambió son
 las variables de entorno de la Container App. Es el argumento central de
-[§2.7](#27-el-mismo-grafo-en-azure), y ahora se demuestra con un `curl`.
+[§2.7](#27-el-mismo-grafo-en-las-dos-nubes), y ahora se demuestra con un `curl`.
 
 Después, repite en la web pública la batería de [§4](#4-batería-de-comprobaciones--evidencias-para-la-memoria).
 Dos cosas que mirar con atención:
@@ -1995,8 +2100,11 @@ silenciar la salida**, para que aparezca el error de AWS en vez de un escueto c�
 La URL del despliegue, la que imprime el paso 10:
 
 ```
-http://13.53.136.56:8000
+http://13.49.227.72:8000
 ```
+
+Esa dirección es **la de hoy**, no la del proyecto: cambia en cada despliegue y en cada arranque
+de la tarea. Cómo recuperar la actual, en [§6.7](#67-parar-rearrancar-y-borrar).
 
 Es **HTTP y no HTTPS**, y lleva una IP en vez de un nombre, por lo que explica
 [§6.3](#63-qué-cambia-respecto-a-azure-y-por-qué): sin balanceador no hay dónde poner un
@@ -2005,7 +2113,7 @@ consecuencia de la decisión de coste. El acceso es **público** (`0.0.0.0/0`), 
 puede abrir desde cualquier sitio mientras la tarea esté encendida.
 
 ```bash
-curl http://13.53.136.56:8000/salud
+curl http://13.49.227.72:8000/salud
 ```
 
 La respuesta es la evidencia más directa de que `CLOUD` hace lo que dice:
@@ -2026,7 +2134,10 @@ Y en el navegador, que es donde se ve todo junto:
 
 Cuatro cosas en una sola captura, y conviene señalarlas una a una en la defensa:
 
-- La barra de direcciones dice **`13.53.136.56:8000`**: esto no es el portátil.
+- La barra de direcciones dice **`13.53.136.56:8000`**: esto no es el portátil. Y no es la IP
+  que aparece unas líneas más arriba, porque la captura se hizo en el primer despliegue y desde
+  entonces ha habido otro. **Esa discrepancia no es un descuido: es exactamente lo que se cuenta
+  en [§6.7](#67-parar-rearrancar-y-borrar)**, y verla por escrito vale más que la advertencia.
 - La cabecera dice **`Conectado · MCP en http://localhost:8001`**: el servidor MCP viaja dentro de
   la misma tarea, en el puerto que se le asignó para no chocar con el chatbot.
 - El desplegable tiene **una sola opción**, `gemini-3.5-flash-lite`. Es `CLOUD=aws` funcionando:
@@ -2209,7 +2320,7 @@ aplicación por dentro.
 > revisión, apunta el servicio a ella y **termina en verde sin encender nada**. Encender una tarea
 > desde la CI costaría dinero sin que nadie lo haya pedido.
 
-#### El `sub` que llega no es el que uno escribe · evidencia 10
+#### El `sub` que llega no es el que uno escribe
 
 La primera ejecución del CD falló en el primer paso, antes de construir nada:
 
@@ -2264,6 +2375,30 @@ repositorio propio**, incluida una rama que abra un colaborador.
 
 > **La lección no es la de los IDs, es la del diagnóstico.** Un `AccessDenied` de STS es mudo por
 > diseño, y leer la política otra vez no lo rompe: hay que ir a CloudTrail a ver qué llegó.
+
+Con la confianza arreglada, la cadena entera funciona sin que nadie pulse nada:
+
+![La CD a AWS en verde, y la de Azure ya sin ejecuciones automáticas](capturas/aws-cd-verde.png)
+
+Dos cosas que merece la pena señalar en la defensa:
+
+- **`CD AWS #4` en verde, 6 m 36 s**, disparada por la CI del commit `e25f9a0`, que había pasado
+  en 42 s. Los seis minutos y medio son casi todos `docker build`: la imagen del agente lleva
+  `torch` y el modelo de embeddings, y aquí se construye en el *runner*, no en la nube
+  ([punto 1 de arriba](#66-despliegue-continuo-con-github-actions)).
+- **`CD` aparece en la columna de la izquierda pero no tiene ejecución**: sigue ahí, listo, y ya
+  no ensucia la lista con un rojo que no significa nada ([§5.6](#56-despliegue-continuo-con-github-actions)).
+
+Y la prueba de que el despliegue fue real, consultada después en AWS:
+
+```
+rev        task-definition/gastos-jlmartinez-tarea:3
+estado     RUNNING
+salud      HEALTHY
+```
+
+La **revisión 3** es la que registró el workflow: la 1 fue el despliegue a mano de
+[§6.4](#64-desplegar) y la 2 un relanzamiento. Nadie tocó la consola de AWS entre medias.
 
 #### El aviso de la rama
 
@@ -2368,7 +2503,7 @@ de la cuenta, no la creó este proyecto y no cuesta nada.
 | `LANGFUSE_PUBLIC_KEY` | **Sí** | Trazas |
 | `LANGFUSE_SECRET_KEY` | **Sí** | Trazas |
 | `LANGFUSE_HOST` | **Sí** | `https://cloud.langfuse.com` |
-| `MCP_URL` | No | Por defecto `http://localhost:8000`; en Azure `http://mcp-tienda` |
+| `MCP_URL` | No | Por defecto `http://localhost:8000`; en Azure `http://mcp-tienda` (ingress interno), en AWS `http://localhost:8001` (el mismo espacio de red de la tarea) |
 | `MODELO` | No | Modelo de Ollama; por defecto `llama3.1` |
 | `AZURE_OPENAI_ENDPOINT` | No | Junto con la clave, **activa Azure OpenAI**; si falta uno de los dos, Ollama |
 | `AZURE_OPENAI_API_KEY` | Si hay endpoint | Clave del recurso. **Sin ella no se usa Azure**, aunque haya endpoint |
@@ -2379,7 +2514,7 @@ de la cuenta, no la creó este proyecto y no cuesta nada.
 | `GEMINI_MODEL` | No | Por defecto `gemini-3.5-flash-lite` |
 | `MCP_TRANSPORT` | Solo en el MCP | `http` para que el agente pueda hablarle |
 
-Y cuatro más que **solo lee el script de despliegue en AWS**; la aplicación no las usa nunca, y
+Y cinco más que **solo lee el script de despliegue en AWS**; la aplicación no las usa nunca, y
 ninguna es una credencial (el acceso sale de `aws login --profile ...`):
 
 | Variable | Cómo se obtiene | Para qué |
@@ -2391,7 +2526,7 @@ ninguna es una credencial (el acceso sale de `aws login --profile ...`):
 | `AWS_ACCESO` | `publico` o `mi-ip` | Quién puede entrar por el puerto 8000. Por defecto `publico` (`0.0.0.0/0`) |
 
 Ninguna clave está escrita en el código: todo sale del entorno (`.env` en local, GitHub Secrets en
-la CI, secretos de la Container App en Azure). `ruff` lo vigila con las reglas `S` (bandit).
+la CI, secretos de la Container App en Azure, Secrets Manager en AWS). `ruff` lo vigila con las reglas `S` (bandit).
 
 ---
 
@@ -2413,7 +2548,7 @@ proyecto-final/
 │   ├── docs/                 4 ficheros = 23 reglas de la política de gastos
 │   ├── scripts/              smoke test de los secretos
 │   │   └── bbdd/             neon_esquema.sql: el DDL completo, sin pasar por Python
-│   ├── tests/                34 tests sin LLM, sin BD y sin red
+│   ├── tests/                40 tests sin LLM, sin BD y sin red
 │   └── Dockerfile
 ├── mcp/                      el servidor de herramientas
 │   ├── server.py             2 tools + 1 resource + /salud
@@ -2467,6 +2602,11 @@ proyecto-final/
 - `arquitectura-azure.png` — generado por código con
   [`arquitectura-azure.py`](arquitectura-azure.py); es también el `arquitectura.png` del
   repositorio raíz.
+- `arquitectura-aws.png` — generado por código con
+  [`arquitectura-aws.py`](arquitectura-aws.py); está también en la raíz del repositorio, que es
+  la que enseña el despliegue vivo. Es el gemelo del anterior **a propósito**: mismos
+  colores, mismas cajas y mismas posiciones, para que al pasar de uno a otro salte a la vista que
+  lo único que cambia está en el borde ([§2.7](#27-el-mismo-grafo-en-las-dos-nubes)).
 
-Los cuatro requieren `matplotlib`. Regenerarlos tras un cambio de arquitectura es un comando, no un
+Los cinco requieren `matplotlib`. Regenerarlos tras un cambio de arquitectura es un comando, no un
 trabajo de edición manual.

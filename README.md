@@ -1,10 +1,16 @@
 # Proyecto final · El asistente de la mesa de gastos, en producción
 
-**Máster AI Engineer · Sesión 20.** Un chatbot web interno que atiende a los empleados de una empresa: consulta sus notas de gasto, convierte importes a otras divisas, responde con la política de gastos y viajes, y recuerda cada conversación. Todo el máster junto en un solo proyecto, desplegado en **Azure** con **CI/CD**.
+**Máster AI Engineer · Sesión 20.** Un chatbot web interno que atiende a los empleados de una empresa: consulta sus notas de gasto, convierte importes a otras divisas, responde con la política de gastos y viajes, y recuerda cada conversación. Todo el máster junto en un solo proyecto, desplegado en **AWS** y en **Azure** con **CI/CD**.
 
 > 🔗 **Repositorio:** <https://github.com/jlmartinez1981/thepower-ai-engineer-final-project>
 >
 > 📘 **La documentación completa del proyecto está en [`entregable/jlmartinez_entrega_proyecto_final.md`](entregable/jlmartinez_entrega_proyecto_final.md)**: arquitectura explicada, diagramas, instalación local paso a paso y la batería de comprobaciones que respalda la memoria.
+
+**Desplegado hoy en AWS** · ECS/Fargate en `eu-north-1`, acceso público. La IP cambia en cada arranque de la tarea: `bash aws/apagar.sh 1` imprime la vigente.
+
+![Arquitectura del proyecto final en AWS](arquitectura-aws.png)
+
+El mismo código corre también en Azure, que fue el primer destino. Las cajas de dentro son las mismas; lo que cambia está en el borde (ver [§2.7 del documento de entrega](entregable/jlmartinez_entrega_proyecto_final.md)):
 
 ![Arquitectura del proyecto final en Azure](arquitectura.png)
 
@@ -58,7 +64,7 @@ proyecto-final/
 │   ├── router.py rag.py herramientas.py config.py
 │   ├── docs/              la política de gastos y viajes (el RAG): 23 reglas
 │   ├── scripts/bbdd/      neon_esquema.sql: el DDL completo, sin pasar por Python
-│   ├── tests/             34 tests sin LLM, sin base de datos y sin red
+│   ├── tests/             40 tests sin LLM, sin base de datos y sin red
 │   └── Dockerfile
 ├── mcp/                   el servidor MCP de las herramientas
 │   ├── server.py  datos/  tests/  Dockerfile
@@ -172,7 +178,7 @@ En **Settings → Secrets and variables → Actions**:
 - Secrets `LANGFUSE_PUBLIC_KEY` y `LANGFUSE_SECRET_KEY`.
 - Variable `LANGFUSE_HOST`.
 
-Cada push lanza `ci.yml`: ruff y pytest de las dos piezas (**34 + 8 = 42 tests**) más el smoke test de los secretos.
+Cada push lanza `ci.yml`: ruff y pytest de las dos piezas (**40 + 8 = 48 tests**) más el smoke test de los secretos.
 
 ## Paso 4 · La CD: push y se despliega solo
 

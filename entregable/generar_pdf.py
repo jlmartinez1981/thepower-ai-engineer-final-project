@@ -64,10 +64,69 @@ hr { border: none; border-top: 2px solid #e2e8f0; margin: 22px 0; }
 ul, ol { padding-left: 22px; margin: 8px 0; }
 li { margin: 3px 0; }
 strong { color: #0f1729; }
+/* ---- Portada ----
+   Pagina con nombre propio y margen 0: es la unica forma de que la banda del logo llegue al
+   borde del papel. Los margenes negativos NO sirven: Chromium recorta lo que sale del area
+   de impresion de @page. */
+@page portada { size: A4; margin: 0; }
+.portada { page: portada; page-break-after: always; }
+.portada-banda { background: #1a1964; padding: 15mm 18mm 13mm; }
+.portada-banda img { height: 16mm; width: auto; display: block;
+                     margin: 0; border: none; border-radius: 0; }
+.portada-interior { padding: 0 18mm; }
+.portada-tipo { margin: 32mm 0 0; font-size: 10pt; font-weight: 700; color: #3b82f6;
+                letter-spacing: 3.4px; text-transform: uppercase; }
+.portada-titulo { font-size: 23pt; line-height: 1.26; color: #0f1729; font-weight: 700;
+                  border: none; margin: 7mm 0 0; padding: 0; }
+.portada-regla { width: 44mm; height: 4px; background: #3b82f6; margin: 9mm 0 7mm; }
+.portada-lema { font-size: 11pt; color: #44536b; line-height: 1.62; max-width: 142mm; margin: 0; }
+.portada-datos { margin: 22mm 0 0; font-size: 10pt; }
+.portada-datos th { width: 38mm; background: #16223f; font-weight: 600;
+                    letter-spacing: 0.3px; }
+.portada-datos td { padding: 7px 10px; }
+.portada-pie { margin: 20mm 0 0; padding-top: 5mm; border-top: 1px solid #d7dfea;
+               font-size: 9pt; color: #7585a0; }
+
 /* El indice, a dos columnas, para que no ocupe una pagina entera */
-h2#índice + ul { column-count: 2; column-gap: 26px; font-size: 9pt; }
-h2#índice + ul ul { column-count: 1; }
+h2#indice + ul { column-count: 2; column-gap: 26px; font-size: 9pt; }
+h2#indice + ul ul { column-count: 1; }
 """
+
+
+PORTADA = """
+<div class="portada">
+  <div class="portada-banda"><img src="{logo}" alt="thePower Tech School"></div>
+  <div class="portada-interior">
+    <p class="portada-tipo">Trabajo de Fin de M\u00e1ster</p>
+    <h1 class="portada-titulo">Desarrollo, despliegue y evaluaci\u00f3n<br>de un agente para la gesti\u00f3n<br>de gastos de una empresa</h1>
+    <div class="portada-regla"></div>
+    <p class="portada-lema">Un asistente conversacional con memoria persistente, recuperaci\u00f3n
+    sem\u00e1ntica sobre la pol\u00edtica de gastos, herramientas servidas por MCP, observabilidad
+    extremo a extremo y despliegue continuo en dos nubes.</p>
+    <table class="portada-datos">
+      <tr><th>Autor</th><td><strong>Jos\u00e9 Luis Mart\u00ednez P\u00e9rez</strong></td></tr>
+      <tr><th>M\u00e1ster</th><td>AI Engineer</td></tr>
+      <tr><th>Escuela</th><td>thePower Tech School</td></tr>
+      <tr><th>Entrega</th><td>Proyecto final &middot; Sesi\u00f3n 20</td></tr>
+      <tr><th>Fecha</th><td>8 de diciembre de 2026</td></tr>
+      <tr><th>Repositorio</th><td>github.com/jlmartinez1981/thepower-ai-engineer-final-project</td></tr>
+      <tr><th>Desplegado en</th><td>AWS &middot; ECS/Fargate (eu-north-1) &nbsp;|&nbsp; Azure Container Apps</td></tr>
+    </table>
+    <p class="portada-pie">Esta memoria, sus cinco diagramas y sus 31 capturas se reconstruyen
+    desde el repositorio con un solo comando: no hay nada maquetado a mano.</p>
+  </div>
+</div>
+"""
+
+
+def portada(carpeta: pathlib.Path) -> str:
+    """La portada, con el logo incrustado. Si el logo no esta, no se pone portada."""
+    logo = carpeta / "logo-thepower.png"
+    if not logo.exists():
+        print("AVISO: falta logo-thepower.png, el PDF sale sin portada")
+        return ""
+    datos = base64.b64encode(logo.read_bytes()).decode()
+    return PORTADA.format(logo=f"data:image/png;base64,{datos}")
 
 
 def construir_html(origen: pathlib.Path) -> str:
@@ -99,7 +158,7 @@ def construir_html(origen: pathlib.Path) -> str:
     return (
         "<!DOCTYPE html><html lang='es'><head><meta charset='utf-8'>"
         "<title>Asistente de la mesa de gastos</title>"
-        f"<style>{CSS}</style></head><body>{cuerpo}</body></html>"
+        f"<style>{CSS}</style></head><body>{portada(origen.parent)}{cuerpo}</body></html>"
     )
 
 
