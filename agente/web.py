@@ -52,7 +52,6 @@ class Mensaje(BaseModel):
     modelo: str = Field(default="", max_length=64)  # vacio = el del entorno (config.MODELO)
 
 
-
 @app.get("/")
 def pagina() -> FileResponse:
     return FileResponse(ESTATICOS / "index.html")
