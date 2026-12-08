@@ -16,7 +16,7 @@ Azure y la CI/CD, ver el [README raíz](../README.md).
 | **Repositorio** | <https://github.com/jlmartinez1981/thepower-ai-engineer-final-project> |
 | **Desplegado en** | AWS · <http://13.53.136.56:8000> *(ECS/Fargate en `eu-north-1`, acceso público)* |
 | **Paquetes** | `agente/` + `mcp/` + `azure/` + `.github/workflows/` |
-| **Evidencias** | 27 capturas y 4 diagramas en [`entregable/`](.) |
+| **Evidencias** | 28 capturas y 4 diagramas en [`entregable/`](.) |
 
 ---
 
@@ -1958,6 +1958,29 @@ Cuatro cosas en una sola captura, y conviene señalarlas una a una en la defensa
   en 11,8 s —el servidor MCP respondiendo desde dentro del contenedor— y
   `RAG · política de gastos y viajes` en 9,1 s, citando `[dietas.txt]`. El RAG consulta PGVector en
   Neon desde Fargate, y la memoria del hilo también está ahí.
+
+Y la misma pregunta, vista por dentro en LangFuse:
+
+![La traza de la pregunta hecha contra AWS](capturas/aws-langfuse-traza.png)
+
+Esta es la captura que amarra el despliegue, porque **la observabilidad no cambió al cambiar de
+nube**: el proyecto de LangFuse se llama `thepower-final-project` y recibe las trazas igual desde
+el portátil que desde Fargate. Lo que hay que leer en ella:
+
+- **El árbol es el mismo grafo de siempre**: `agente-gastos` → `LangGraph` → `router` → `rag`
+  (con su observación `pgvector` dentro) → `responder`. Ni una caja distinta por estar en AWS.
+- **El nodo del LLM es `ChatGoogleGenerativeAI`.** Es la prueba definitiva de que en AWS responde
+  Gemini: no hay que fiarse del desplegable, está en la traza.
+- **Las etiquetas son `s20` y `gemini-3.5-flash-lite`.** Las pone `turno()` con
+  `propagate_attributes`, y como el modelo ahora es un parámetro del turno, la etiqueta dice el
+  que de verdad respondió. Se pueden filtrar las trazas por modelo.
+- **El coste, 0,000223 USD** y 378 tokens. Gemini Flash-Lite con un *prompt* corto sale
+  prácticamente gratis: mil preguntas no llegan a 25 céntimos.
+- **El reparto de los 8,88 s es lo más interesante de todo**: el `router` tarda **0,00 s** (son
+  reglas, no hay LLM), el LLM **0,55 s**, y el RAG **7,90 s**. Es decir, **el modelo no es el
+  cuello de botella**: lo es la primera consulta vectorial, que carga el modelo de *embeddings* en
+  memoria dentro del contenedor. Las siguientes bajan a décimas. Si hubiera que optimizar algo,
+  sería eso, no el LLM — y eso solo se sabe porque está instrumentado.
 
 Después, la batería de [§4](#4-batería-de-comprobaciones--evidencias-para-la-memoria) completa.
 La memoria sigue en Neon, así que **un hilo empezado en local continúa en AWS** si se usa el mismo
