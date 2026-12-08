@@ -19,7 +19,7 @@ aws_p() { command aws --profile "$PERFIL" --region "$REGION" "$@"; }
 ACTUAL=$(aws_p sts get-caller-identity --query Account --output text)
 [ "$ACTUAL" = "$CUENTA" ] || { echo "STOP: estas en la cuenta $ACTUAL y el .env dice $CUENTA" >&2; exit 1; }
 
-aws_p ecs update-service --cluster "$NOMBRE" --service "$NOMBRE-api" --desired-count "$CUANTAS" -o json >/dev/null
+aws_p ecs update-service --cluster "$NOMBRE" --service "$NOMBRE-api" --desired-count "$CUANTAS" >/dev/null
 echo "Servicio $NOMBRE-api -> $CUANTAS tarea(s)"
 if [ "$CUANTAS" = "0" ]; then
   echo "Fargate deja de cobrar en cuanto la tarea muere (unos segundos)."

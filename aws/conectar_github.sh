@@ -34,7 +34,7 @@ if aws_p iam get-open-id-connect-provider --open-id-connect-provider-arn "$PROVE
   echo "   ya existia: $PROVEEDOR_ARN"
 else
   aws_p iam create-open-id-connect-provider --url "https://$EMISOR" \
-    --client-id-list sts.amazonaws.com -o json >/dev/null
+    --client-id-list sts.amazonaws.com >/dev/null
   echo "   creado: $PROVEEDOR_ARN"
 fi
 
@@ -63,7 +63,7 @@ if aws_p iam get-role --role-name "$ROL" >/dev/null 2>&1; then
 else
   aws_p iam create-role --role-name "$ROL" --assume-role-policy-document "$CONFIANZA" \
     --description "Despliegue desde GitHub Actions ($REPO)" \
-    --max-session-duration 3600 --tags Key=Proyecto,Value="$NOMBRE" -o json >/dev/null
+    --max-session-duration 3600 --tags Key=Proyecto,Value="$NOMBRE" >/dev/null
 fi
 echo "   sub permitido: repo:$REPO:ref:refs/heads/$RAMA"
 

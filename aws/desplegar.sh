@@ -22,6 +22,7 @@ leer() { grep -E "^$1=" .env | head -1 | cut -d= -f2-; }
 PERFIL=$(leer AWS_PROFILE); REGION=$(leer AWS_REGION); CUENTA=$(leer AWS_ACCOUNT_ID); NOMBRE=$(leer AWS_NOMBRE)
 DATABASE_URL=$(leer DATABASE_URL); LF_PK=$(leer LANGFUSE_PUBLIC_KEY); LF_SK=$(leer LANGFUSE_SECRET_KEY)
 LF_HOST=$(leer LANGFUSE_HOST); GEM_KEY=$(leer GEMINI_API_KEY); GEM_MODELO=$(leer GEMINI_MODEL)
+ACCESO=${ACCESO:-$(leer AWS_ACCESO)}  # publico | mi-ip. Se puede forzar: ACCESO=mi-ip bash aws/desplegar.sh
 : "${PERFIL:?Falta AWS_PROFILE en el .env}" "${REGION:?Falta AWS_REGION}" "${CUENTA:?Falta AWS_ACCOUNT_ID}"
 : "${NOMBRE:?Falta AWS_NOMBRE}" "${DATABASE_URL:?Falta DATABASE_URL}" "${LF_PK:?Falta LANGFUSE_PUBLIC_KEY}"
 : "${LF_SK:?Falta LANGFUSE_SECRET_KEY}"
@@ -47,7 +48,7 @@ echo "== 1. Repositorios de imagenes (ECR)"
 for r in "$REPO_CHAT" "$REPO_MCP"; do
   aws_p ecr describe-repositories --repository-names "$r" >/dev/null 2>&1 ||
     aws_p ecr create-repository --repository-name "$r" --image-scanning-configuration scanOnPush=true \
-      --tags Key=Proyecto,Value="$NOMBRE" -o json >/dev/null
+      --tags Key=Proyecto,Value="$NOMBRE" >/dev/null
 done
 aws_p ecr get-login-password | docker login --username AWS --password-stdin "$REGISTRO" >/dev/null
 
@@ -66,10 +67,10 @@ import json, sys
 print(json.dumps(dict(zip(["DATABASE_URL","LANGFUSE_PUBLIC_KEY","LANGFUSE_SECRET_KEY","GEMINI_API_KEY"], sys.argv[1:]))))
 ' "$DATABASE_URL" "$LF_PK" "$LF_SK" "$GEM_KEY")
 if aws_p secretsmanager describe-secret --secret-id "$SECRETO" >/dev/null 2>&1; then
-  aws_p secretsmanager put-secret-value --secret-id "$SECRETO" --secret-string "$CLAVES" -o json >/dev/null
+  aws_p secretsmanager put-secret-value --secret-id "$SECRETO" --secret-string "$CLAVES" >/dev/null
 else
   aws_p secretsmanager create-secret --name "$SECRETO" --secret-string "$CLAVES" \
-    --tags Key=Proyecto,Value="$NOMBRE" -o json >/dev/null
+    --tags Key=Proyecto,Value="$NOMBRE" >/dev/null
 fi
 SECRETO_ARN=$(aws_p secretsmanager describe-secret --secret-id "$SECRETO" --query ARN --output text)
 
@@ -81,7 +82,7 @@ echo "== 5. Rol de ejecucion: lo usa ECS para bajar la imagen y leer el secreto,
 CONFIANZA='{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"ecs-tasks.amazonaws.com"},"Action":"sts:AssumeRole"}]}'
 aws_p iam get-role --role-name "$ROL" >/dev/null 2>&1 ||
   aws_p iam create-role --role-name "$ROL" --assume-role-policy-document "$CONFIANZA" \
-    --tags Key=Proyecto,Value="$NOMBRE" -o json >/dev/null
+    --tags Key=Proyecto,Value="$NOMBRE" >/dev/null
 aws_p iam attach-role-policy --role-name "$ROL" \
   --policy-arn arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy
 # Permiso minimo: leer ESTE secreto, no todos los de la cuenta
@@ -89,7 +90,7 @@ aws_p iam put-role-policy --role-name "$ROL" --policy-name leer-el-secreto --pol
   "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"secretsmanager:GetSecretValue\",\"Resource\":\"$SECRETO_ARN\"}]}"
 ROL_ARN=$(aws_p iam get-role --role-name "$ROL" --query Role.Arn --output text)
 
-echo "== 6. Red: la VPC por defecto y un grupo de seguridad abierto SOLO a tu IP"
+echo "== 6. Red: la VPC por defecto y el grupo de seguridad del chatbot"
 VPC=$(aws_p ec2 describe-vpcs --filters Name=isDefault,Values=true --query 'Vpcs[0].VpcId' --output text)
 SUBRED=$(aws_p ec2 describe-subnets --filters Name=vpc-id,Values="$VPC" Name=default-for-az,Values=true \
   --query 'Subnets[0].SubnetId' --output text)
@@ -97,24 +98,42 @@ SG=$(aws_p ec2 describe-security-groups --filters Name=group-name,Values="$NOMBR
   --query 'SecurityGroups[0].GroupId' --output text 2>/dev/null || true)
 if [ -z "$SG" ] || [ "$SG" = "None" ]; then
   SG=$(aws_p ec2 create-security-group --group-name "$NOMBRE" --vpc-id "$VPC" \
-    --description "Chatbot de gastos: solo la IP del alumno" --query GroupId --output text)
+    --description "Chatbot de la mesa de gastos (proyecto final)" --query GroupId --output text)
 fi
-MI_IP=$(curl -s --max-time 10 https://checkip.amazonaws.com | tr -d '[:space:]')
-[ -n "$MI_IP" ] || { echo "STOP: no he podido averiguar tu IP publica" >&2; exit 1; }
+# AWS_ACCESO decide quien puede entrar por el 8000:
+#   publico (por defecto) -> 0.0.0.0/0, para que el tribunal pueda abrirlo desde cualquier sitio
+#   mi-ip                 -> solo tu /32, util mientras se prueba
+if [ "${ACCESO:-publico}" = "mi-ip" ]; then
+  MI_IP=$(curl -s --max-time 10 https://checkip.amazonaws.com | tr -d '[:space:]')
+  [ -n "$MI_IP" ] || { echo "STOP: no he podido averiguar tu IP publica" >&2; exit 1; }
+  ORIGEN="$MI_IP/32"
+else
+  ORIGEN="0.0.0.0/0"
+fi
 # Se revocan las reglas anteriores: si la IP cambio, la de ayer deja de valer
 aws_p ec2 describe-security-group-rules --filters Name=group-id,Values="$SG" \
   --query 'SecurityGroupRules[?!IsEgress].SecurityGroupRuleId' --output text | tr '\t' '\n' | while read -r id; do
   if [ -n "$id" ]; then  # "a && b" aqui abortaria el script por el set -e cuando la lista esta vacia
-    aws_p ec2 revoke-security-group-ingress --group-id "$SG" --security-group-rule-ids "$id" -o json >/dev/null
+    aws_p ec2 revoke-security-group-ingress --group-id "$SG" --security-group-rule-ids "$id" >/dev/null
   fi
 done
 aws_p ec2 authorize-security-group-ingress --group-id "$SG" --protocol tcp --port 8000 \
-  --cidr "$MI_IP/32" -o json >/dev/null
-echo "   entra solo $MI_IP/32 por el puerto 8000"
+  --cidr "$ORIGEN" >/dev/null
+echo "   entra $ORIGEN por el puerto 8000"
+if [ "$ORIGEN" = "0.0.0.0/0" ]; then
+  echo "   ACCESO PUBLICO: cualquiera con la IP puede usar el chatbot y, con el, tu cuota de"
+  echo "   Gemini y tu base de Neon. Es lo que se quiere para la demo, pero apagalo al terminar."
+fi
 
 echo "== 7. Cluster y definicion de tarea (los dos contenedores juntos)"
+# El "service-linked role" de ECS: un rol que AWS se crea a si mismo la primera vez que una cuenta
+# usa ECS. Si no existe, create-service falla con "Unable to assume the service linked role".
+# Crearlo explicitamente evita depender de que lo genere otra llamada, y es idempotente.
+aws_p iam create-service-linked-role --aws-service-name ecs.amazonaws.com >/dev/null 2>&1 || true
 aws_p ecs describe-clusters --clusters "$CLUSTER" --query 'clusters[0].status' --output text 2>/dev/null | grep -q ACTIVE ||
-  aws_p ecs create-cluster --cluster-name "$CLUSTER" --tags Key=Proyecto,Value="$NOMBRE" -o json >/dev/null
+  # Ojo: ECS es la UNICA de las cinco APIs que usa key=/value= en minuscula. ECR, IAM, EC2 y
+  # Secrets Manager quieren Key=/Value=. No es una errata: es asi en AWS.
+  aws_p ecs create-cluster --cluster-name "$CLUSTER" --tags key=Proyecto,value="$NOMBRE" >/dev/null
 
 JSON=$(mktemp); trap 'rm -f "$JSON"' EXIT
 cat > "$JSON" <<JSONEOF
@@ -175,14 +194,29 @@ ESTADO=$(aws_p ecs describe-services --cluster "$CLUSTER" --services "$SERVICIO"
   --query 'services[0].status' --output text 2>/dev/null || echo NONE)
 if [ "$ESTADO" = "ACTIVE" ]; then
   aws_p ecs update-service --cluster "$CLUSTER" --service "$SERVICIO" --task-definition "$REVISION" \
-    --desired-count 1 --network-configuration "$RED" -o json >/dev/null
+    --desired-count 1 --network-configuration "$RED" >/dev/null
 else
   if [ "$ESTADO" = "INACTIVE" ]; then  # un servicio borrado hace semanas aun aparece: hay que quitarlo
-    aws_p ecs delete-service --cluster "$CLUSTER" --service "$SERVICIO" --force -o json >/dev/null
+    aws_p ecs delete-service --cluster "$CLUSTER" --service "$SERVICIO" --force >/dev/null
   fi
-  aws_p ecs create-service --cluster "$CLUSTER" --service-name "$SERVICIO" --task-definition "$REVISION" \
-    --desired-count 1 --launch-type FARGATE --network-configuration "$RED" \
-    --tags Key=Proyecto,Value="$NOMBRE" -o json >/dev/null
+  # IAM es "eventualmente consistente": un rol recien creado puede tardar unos segundos en estar
+  # disponible para otros servicios. Si create-service llega antes, falla. Se reintenta.
+  for intento in 1 2 3 4 5; do
+    if aws_p ecs create-service --cluster "$CLUSTER" --service-name "$SERVICIO" --task-definition "$REVISION" \
+      --desired-count 1 --launch-type FARGATE --network-configuration "$RED" \
+      --tags key=Proyecto,value="$NOMBRE" >/dev/null 2>&1; then
+      break
+    fi
+    if [ "$intento" = "5" ]; then
+      echo "   no se pudo crear el servicio; el error completo:" >&2
+      aws_p ecs create-service --cluster "$CLUSTER" --service-name "$SERVICIO" --task-definition "$REVISION" \
+        --desired-count 1 --launch-type FARGATE --network-configuration "$RED" \
+        --tags key=Proyecto,value="$NOMBRE" >/dev/null
+      exit 1
+    fi
+    echo "   intento $intento sin exito (IAM aun propagando); reintento en 15 s"
+    sleep 15
+  done
 fi
 
 echo "== 9. Esperando a que la tarea arranque (puede tardar 2-3 minutos: la imagen pesa)"
@@ -201,5 +235,5 @@ echo
 echo "OJO CON EL COSTE: Fargate cobra por segundo, no escala a cero. Son ~0,10 USD/hora."
 echo "  bash aws/apagar.sh    deja la tarea a 0 (coste casi nulo, se vuelve a encender en 1 minuto)"
 echo "  bash aws/limpiar.sh   borra TODO lo que ha creado este script"
-echo "Si tu IP publica cambia, vuelve a lanzar este script: el paso 6 rehace la regla."
-echo "Tu IP ahora: $MI_IP   ·  todo lleva la etiqueta Proyecto=$NOMBRE"
+echo "Acceso: $ORIGEN   ·  todo lleva la etiqueta Proyecto=$NOMBRE"
+echo "Con ACCESO=mi-ip bash aws/desplegar.sh se limita la entrada a tu IP actual."

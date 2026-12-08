@@ -14,8 +14,9 @@ Azure y la CI/CD, ver el [README raíz](../README.md).
 | **Entrega** | Sesión 20 · Proyecto final |
 | **Fecha** | 8 de diciembre de 2026 |
 | **Repositorio** | <https://github.com/jlmartinez1981/thepower-ai-engineer-final-project> |
+| **Desplegado en** | AWS · <http://13.53.136.56:8000> *(ECS/Fargate en `eu-north-1`, acceso público)* |
 | **Paquetes** | `agente/` + `mcp/` + `azure/` + `.github/workflows/` |
-| **Evidencias** | 23 capturas y 4 diagramas en [`entregable/`](.) |
+| **Evidencias** | 27 capturas y 4 diagramas en [`entregable/`](.) |
 
 ---
 
@@ -1800,7 +1801,7 @@ públicas, así que —a diferencia de la práctica de la S16— no hace falta c
 | Construir la imagen | `az acr build`, **en la nube** | `docker build` + `docker push`, **en tu máquina** |
 | Las dos piezas | Dos Container Apps; el MCP con *ingress* interno | **Una sola tarea con dos contenedores**: comparten red, el chatbot llama al MCP por `localhost` |
 | Puerto del MCP | 8000 | **8001** — en una tarea los contenedores comparten puertos y el 8000 ya es del chatbot |
-| Exposición | HTTPS público con certificado | IP pública de la tarea, puerto 8000, abierta **solo a tu IP** |
+| Exposición | HTTPS público con certificado y dominio | IP pública de la tarea, puerto 8000, **HTTP sin certificado** |
 | Secretos | Secretos de la Container App | **Secrets Manager**: un secreto con un JSON y cuatro referencias |
 | Sin uso | `--min-replicas 0`: **escala a cero** | Fargate **cobra por segundo** mientras la tarea viva |
 | Modelo | `gpt-4.1-mini` + Gemini | **solo Gemini** (`CLOUD=aws`) |
@@ -1814,9 +1815,28 @@ eso no encaja en los límites de Lambda. Por eso hay un [`aws/apagar.sh`](../aws
 separado: es el escalado a cero a mano.
 
 **Y no hay balanceador, a propósito.** Un ALB son unos 18 €/mes **fijos**, más que todo lo demás
-junto. La tarea recibe IP pública directa y el grupo de seguridad deja entrar solo a tu `/32`,
-que es lo mismo que hace la práctica de la S16. El precio: la IP **cambia en cada arranque** y si
-tu IP de casa cambia hay que volver a lanzar el script.
+junto. La tarea recibe IP pública directa y el grupo de seguridad abre el puerto 8000. Se pagan
+dos precios por ahorrarse el balanceador:
+
+- **No hay HTTPS.** Un certificado necesita un dominio y algo donde terminarlo, y eso es el ALB.
+  En Azure, Container Apps da dominio y certificado hechos.
+- **La IP cambia en cada arranque.** No es una dirección estable: es la de *esta* ejecución de la
+  tarea. Cada `apagar.sh 1` da una nueva.
+
+Quién puede entrar lo decide `AWS_ACCESO` en el `.env`:
+
+| Valor | Origen permitido | Para qué |
+|---|---|---|
+| `publico` *(por defecto)* | `0.0.0.0/0` | Que el tribunal pueda abrir la URL desde donde sea |
+| `mi-ip` | tu `/32` | Mientras se prueba, o si se va a dejar encendido |
+
+También se puede forzar sin tocar el `.env`: `ACCESO=mi-ip bash aws/desplegar.sh`.
+
+> **Qué implica el acceso público, dicho claro.** Cualquiera con la IP puede usar el chatbot, y
+> con él **tu cuota gratuita de Gemini y tu base de Neon**. Para una demo de unos días es
+> asumible, y es lo que se quiere para que la entrega se pueda abrir sin pedir permiso; pero es
+> una razón más para ejecutar `aws/apagar.sh` en cuanto la evaluación termine. El script lo avisa
+> por pantalla cada vez que abre el puerto a `0.0.0.0/0`.
 
 ### 6.3 Desplegar
 
@@ -1832,9 +1852,22 @@ Los diez pasos, en orden:
 2. Crea los dos **repositorios de ECR** (`gastos-jlmartinez-chatbot` y `-mcp`).
 3. **Construye y sube las dos imágenes.** La del agente lleva `torch` y el modelo de embeddings:
    la primera vez tarda, y pesa.
-4. Guarda las cuatro claves en **Secrets Manager**, en un único secreto con un JSON dentro. ECS
-   sabe extraer una clave concreta con la sintaxis `arn:…:DATABASE_URL::`, así que un solo secreto
-   cubre las cuatro y **ninguna entra en la imagen ni en la definición de tarea**.
+4. Guarda las cuatro claves en **Secrets Manager**, leyéndolas del `.env`. **No hay que crear
+   nada a mano en la consola de AWS**: el script hace `create-secret` la primera vez y
+   `put-secret-value` las siguientes, así que relanzarlo actualiza los valores.
+
+   Van las **cuatro que son secretas** —`DATABASE_URL`, `LANGFUSE_PUBLIC_KEY`,
+   `LANGFUSE_SECRET_KEY` y `GEMINI_API_KEY`— en **un único secreto con un JSON dentro**. ECS sabe
+   extraer una clave concreta de ese JSON con la sintaxis `arn:…:DATABASE_URL::`, así que un solo
+   secreto cubre las cuatro.
+
+   Las que **no** son secretas —`CLOUD`, `MCP_URL`, `LANGFUSE_HOST`, `GEMINI_MODEL`, `PORT`,
+   `MCP_TRANSPORT`— van como `environment` normal de la definición de tarea, a la vista. Meter en
+   Secrets Manager algo que no es secreto solo añade coste y ruido.
+
+   Lo que importa de este reparto: **ninguna clave entra en la imagen ni en la definición de
+   tarea**. Lo que se registra en ECS es el ARN del secreto, no su contenido, y quien lo lee es el
+   rol de ejecución en el momento de arrancar el contenedor.
 5. Crea el **grupo de logs** con 7 días de retención.
 6. Crea el **rol de ejecución**: la política gestionada de ECS más un permiso a medida para leer
    *ese* secreto, no todos los de la cuenta.
@@ -1844,10 +1877,58 @@ Los diez pasos, en orden:
 9. Crea el **servicio** en Fargate con una tarea e IP pública.
 10. Espera a que arranque, averigua la IP y la imprime.
 
+#### Lo que costó que saliera: tres intentos
+
+El despliegue no funcionó a la primera, y los tres fallos merecen estar aquí porque **ninguno fue
+del código del proyecto**: los tres fueron de la capa de infraestructura, que es justo lo que no
+se puede probar con tests.
+
+| Intento | Murió en | Causa |
+|---|---|---|
+| 1 | Paso 1 | `aws: [ERROR]: Unknown options: -o, json` |
+| 2 | Paso 7 | `Unknown parameter in tags[0]: "Key", must be one of: key, value` |
+| 3 | Paso 8 | `Unable to assume the service linked role` |
+
+**Los dos primeros son la trampa de copiar un script de Azure.** `aws/desplegar.sh` nació como
+copia de [`azure/desplegar.sh`](../azure/desplegar.sh), y las dos CLI se parecen lo justo para
+engañar:
+
+- El formato de salida se pide con `-o json` en Azure y `--output json` en AWS. Trece ocurrencias,
+  y todas sobraban porque la salida ya iba a `/dev/null`.
+- Las etiquetas se escriben `--tags Key=...,Value=...` en ECR, IAM, EC2 y Secrets Manager… pero
+  **ECS las quiere en minúscula**, `--tags key=...,value=...`. No es una errata del enunciado: es
+  una inconsistencia real entre APIs de AWS.
+
+**El tercero es de estreno.** `AWSServiceRoleForECS` es un rol que AWS se crea a sí mismo la
+primera vez que una cuenta usa ECS. Existía —lo había generado el `create-cluster` de unos
+segundos antes—, pero **IAM es eventualmente consistente** y `create-service` llegó antes de que
+se hubiera propagado. El script ahora lo crea explícitamente al empezar el paso 7 y reintenta
+`create-service` cinco veces con 15 s de espera; si agota los intentos, repite la llamada **sin
+silenciar la salida**, para que aparezca el error de AWS en vez de un escueto código 254.
+
+> **Lo que de verdad salvó la situación fue `set -euo pipefail`.** Los tres fallos abortaron en el
+> comando exacto que falló, sin seguir adelante. Un script sin esa línea habría dejado medio
+> despliegue montado en los tres casos, que es mucho peor que un fallo limpio: hay que averiguar
+> qué llegó a crearse para poder borrarlo, y mientras tanto puede estar costando dinero. Después
+> de cada intento bastó con comprobar qué existía ya y relanzar: el script es idempotente, así que
+> reaprovechó las imágenes ya subidas en vez de reconstruirlas.
+
 ### 6.4 Comprobar
 
+La URL del despliegue, la que imprime el paso 10:
+
+```
+http://13.53.136.56:8000
+```
+
+Es **HTTP y no HTTPS**, y lleva una IP en vez de un nombre, por lo que explica
+[§6.2](#62-qué-cambia-respecto-a-azure-y-por-qué): sin balanceador no hay dónde poner un
+certificado. El navegador avisa con un «No es seguro» que **no es un fallo del despliegue**, es la
+consecuencia de la decisión de coste. El acceso es **público** (`0.0.0.0/0`), así que la URL se
+puede abrir desde cualquier sitio mientras la tarea esté encendida.
+
 ```bash
-curl http://<IP>:8000/salud
+curl http://13.53.136.56:8000/salud
 ```
 
 La respuesta es la evidencia más directa de que `CLOUD` hace lo que dice:
@@ -1862,9 +1943,102 @@ La respuesta es la evidencia más directa de que `CLOUD` hace lo que dice:
 claves de Azure. Y `mcp` apuntando a `localhost:8001`: el servidor MCP está ahí, en el mismo sitio
 que el chatbot, y desde internet no existe.
 
+Y en el navegador, que es donde se ve todo junto:
+
+![El asistente corriendo en AWS con Gemini](capturas/aws-web-gemini.png)
+
+Cuatro cosas en una sola captura, y conviene señalarlas una a una en la defensa:
+
+- La barra de direcciones dice **`13.53.136.56:8000`**: esto no es el portátil.
+- La cabecera dice **`Conectado · MCP en http://localhost:8001`**: el servidor MCP viaja dentro de
+  la misma tarea, en el puerto que se le asignó para no chocar con el chatbot.
+- El desplegable tiene **una sola opción**, `gemini-3.5-flash-lite`. Es `CLOUD=aws` funcionando:
+  el mismo `.env` que trae las claves de Azure, y aquí no aparece `gpt-4.1-mini`.
+- Las dos respuestas enseñan **las dos rutas interesantes**: `precio · tool convertir_precio (MCP)`
+  en 11,8 s —el servidor MCP respondiendo desde dentro del contenedor— y
+  `RAG · política de gastos y viajes` en 9,1 s, citando `[dietas.txt]`. El RAG consulta PGVector en
+  Neon desde Fargate, y la memoria del hilo también está ahí.
+
 Después, la batería de [§4](#4-batería-de-comprobaciones--evidencias-para-la-memoria) completa.
 La memoria sigue en Neon, así que **un hilo empezado en local continúa en AWS** si se usa el mismo
 `thread_id`.
+
+#### Qué mirar en la consola de AWS, y qué capturar
+
+Siete piezas, una por servicio. Cada una se puede ver en la consola o por CLI; la CLI es más
+rápida para comprobar y la consola queda mejor en la memoria.
+
+| # | Pieza | Qué demuestra | Dónde |
+|---|---|---|---|
+| 1 | **ECR** · 2 repositorios con una imagen cada uno | Las imágenes se construyeron y subieron | *Elastic Container Registry → Repositories* |
+| 2 | **ECS** · el servicio con `1/1` tareas en marcha | Fargate ejecutando el proyecto | *ECS → Clusters → `gastos-jlmartinez`* |
+| 3 | **La tarea**, con sus **dos contenedores** y el chatbot en `HEALTHY` | Los dos procesos en una sola tarea, y el `healthCheck` pasando | *ECS → Clusters → Tasks → la tarea* |
+| 4 | **La definición de tarea**, pestaña *Containers* | Los secretos aparecen como **referencias al ARN**, no como valores | *ECS → Task definitions → `gastos-jlmartinez-tarea`* |
+| 5 | **Secrets Manager** · el secreto, **sin revelar el valor** | Las claves fuera de la imagen y fuera del repositorio | *Secrets Manager → Secrets* |
+| 6 | **CloudWatch Logs** · los dos flujos, `chatbot/…` y `mcp/…` | Logging separado por contenedor | *CloudWatch → Log groups → `/gastos/gastos-jlmartinez`* |
+| 7 | **EC2 → Security Groups** · la regla de entrada | Un único puerto abierto, el 8000: ni el MCP ni nada más asoman | *EC2 → Security Groups → `gastos-jlmartinez`* |
+
+Las tres primeras, del despliegue real:
+
+![Los dos repositorios en ECR](capturas/aws-ecr-repositorios.png)
+
+Una imagen por pieza, con su URI completo `537239093644.dkr.ecr.eu-north-1.amazonaws.com/…`. Ese
+URI es lo que lleva dentro la definición de tarea, y lo que cambia la CD en cada despliegue.
+
+![El cluster de ECS con el servicio en marcha](capturas/aws-cluster-ecs.png)
+
+Un cluster, **un servicio, una tarea en ejecución y `0 EC2`**. El cero es el dato: Fargate no
+gestiona máquinas, no hay instancias que parchear ni que dimensionar.
+
+![El secreto en Secrets Manager](capturas/aws-secreto.png)
+
+`gastos-jlmartinez/claves`: **un solo secreto para las cuatro claves**. La columna *Hora de la
+última recuperación* demuestra que alguien lo leyó —el rol de ejecución, al arrancar el
+contenedor— sin que su valor aparezca por ningún lado. Es la captura correcta: el secreto
+*existe* y *se usa*, y su contenido no sale.
+
+> **No captures nunca** el botón *Retrieve secret value* pulsado, ni una terminal donde se vea el
+> `.env`, ni la salida de `aws secretsmanager get-secret-value`. Si pasa por error, borra la
+> captura **y rota las claves**. La evidencia que vale es que el secreto *existe* y que la
+> definición de tarea lo *referencia*; su contenido no aporta nada.
+
+Lo mismo por CLI, que es lo que conviene tener a mano durante la defensa:
+
+```bash
+P="--profile thepower --region eu-north-1"; N=gastos-jlmartinez
+
+# 1 · las dos imagenes en ECR
+aws $P ecr describe-repositories --query 'repositories[].repositoryUri' --output table
+
+# 2 · el servicio: deseadas, en marcha y que revision usa
+aws $P ecs describe-services --cluster $N --services $N-api \
+  --query 'services[0].{deseadas:desiredCount,enMarcha:runningCount,revision:taskDefinition}'
+
+# 3 · la tarea: los dos contenedores y la salud del chatbot
+T=$(aws $P ecs list-tasks --cluster $N --service-name $N-api --query 'taskArns[0]' --output text)
+aws $P ecs describe-tasks --cluster $N --tasks $T \
+  --query 'tasks[0].{salud:healthStatus,estado:lastStatus,contenedores:containers[].{n:name,s:lastStatus,h:healthStatus}}'
+
+# 4 · los secretos de la definicion de tarea: se ven los ARN, nunca los valores
+aws $P ecs describe-task-definition --task-definition $N-tarea \
+  --query 'taskDefinition.containerDefinitions[?name==`chatbot`].secrets' --output table
+
+# 5 · el secreto existe (sin leerlo)
+aws $P secretsmanager describe-secret --secret-id $N/claves --query '{nombre:Name,creado:CreatedDate}'
+
+# 6 · los dos flujos de log
+aws $P logs describe-log-streams --log-group-name /gastos/$N \
+  --query 'logStreams[].logStreamName' --output table
+
+# 7 · la regla de entrada: un solo /32
+aws $P ec2 describe-security-groups --filters Name=group-name,Values=$N \
+  --query 'SecurityGroups[0].IpPermissions'
+```
+
+Y la prueba que de verdad cierra la sección, desde el navegador: abrir `http://<IP>:8000`,
+comprobar que **el desplegable tiene un solo modelo** y mantener una conversación de dos turnos
+con el enlace a la traza de LangFuse. Eso demuestra, en una sola captura, el despliegue, el
+`CLOUD=aws`, las herramientas por MCP y la observabilidad.
 
 ### 6.5 Despliegue continuo con GitHub Actions
 
@@ -1947,10 +2121,24 @@ Fargate con 2 vCPU y 4 GB en `eu-north-1` sale por **unos 0,10 USD/hora**, es de
 día si se deja encendido. No es mucho, pero **no se para solo**:
 
 ```bash
-bash aws/apagar.sh      # 0 tareas: deja de cobrar en segundos, todo lo demás sigue creado
+bash aws/apagar.sh      # 0 tareas: Fargate deja de cobrar en segundos, lo demás sigue creado
 bash aws/apagar.sh 1    # vuelve a encenderlo en ~1 minuto, con IP nueva
 bash aws/limpiar.sh     # borra TODO y comprueba que no queda nada
 ```
+
+**`apagar.sh` para Fargate, que es el 95 % del gasto, pero no lo para todo.** Siguen contando dos
+cosas pequeñas, y conviene saber cuáles para no llevarse sorpresas en la factura:
+
+| Qué | Cuánto | Lo para |
+|---|---|---|
+| Fargate (2 vCPU + 4 GB) | ~0,10 USD/hora | `apagar.sh` |
+| **Secrets Manager** | 0,40 USD por secreto y mes | solo `limpiar.sh` |
+| **ECR**, por lo que ocupan las imágenes | céntimos al mes | solo `limpiar.sh` |
+
+Son menos de 0,50 USD al mes entre las dos, así que para una demo de unos días da igual; pero si
+el proyecto se queda ahí meses, lo que hay que ejecutar es `limpiar.sh`, no `apagar.sh`. El
+secreto se borra con `--force-delete-without-recovery` precisamente para que deje de contar desde
+el primer momento: por defecto AWS lo guarda 30 días *y los cobra*.
 
 [`aws/limpiar.sh`](../aws/limpiar.sh) pide escribir el nombre del proyecto para confirmar y borra
 en orden de dependencia (servicio → cluster, reglas → grupo de seguridad), porque **AWS no tiene
@@ -1988,6 +2176,7 @@ ninguna es una credencial (el acceso sale de `aws login --profile ...`):
 | `AWS_REGION` | La cabecera del portal | Dónde se crea todo (por ejemplo `eu-north-1`) |
 | `AWS_ACCOUNT_ID` | `aws sts get-caller-identity --query Account` | Los 12 dígitos de la cuenta. Forman la URL de ECR y sirven de guardia: si no coincide, el script para |
 | `AWS_NOMBRE` | La eliges tú | Prefijo de **todo** lo que se crea (cluster, repositorio, rol, secreto, logs). Minúsculas, números y guiones. Es lo que permite borrarlo después sin dudar de qué era de quién |
+| `AWS_ACCESO` | `publico` o `mi-ip` | Quién puede entrar por el puerto 8000. Por defecto `publico` (`0.0.0.0/0`) |
 
 Ninguna clave está escrita en el código: todo sale del entorno (`.env` en local, GitHub Secrets en
 la CI, secretos de la Container App en Azure). `ruff` lo vigila con las reglas `S` (bandit).
@@ -2046,6 +2235,11 @@ proyecto-final/
 | Respuestas muy lentas la primera vez | Ollama carga el modelo en memoria | Normal: la segunda es mucho más rápida |
 | Error de conexión intermitente contra Neon | Neon duerme las conexiones inactivas | Ya está contemplado: `rag.py` reconecta y el pool valida con `check_connection` |
 | `ruff format --check` falla en la CI | Formato | `ruff format .` y vuelve a commitear |
+| `aws: [ERROR]: Unknown options: -o, json` | `-o` es de la CLI de **Azure**; `aws` usa `--output` | Ver [§6.3](#63-desplegar): es el error típico al adaptar un script de `azure/` |
+| `Your session has expired` en cualquier comando `aws` | Las credenciales de SSO son temporales | `bash aws/acceso.sh` |
+| El despliegue en AWS crea recursos en la cuenta equivocada | El perfil de la CLI es un **nombre**, no una cuenta: puede reapuntarse | No puede pasar: los cuatro scripts comparan la identidad con `AWS_ACCOUNT_ID` y paran. Si para, `bash aws/acceso.sh` dice por qué |
+| La CD a AWS falla al pedir credenciales, sin mencionar la rama | El `sub` del token OIDC no coincide con la condición del rol | La rama tiene que ser `main`. `git branch -M main`, o relanza `conectar_github.sh` con `RAMA=master` |
+| El `curl` final de la CD a AWS nunca responde | El runner de GitHub no está en tu IP y el *security group* solo te deja a ti | No hay tal `curl`: la comprobación la hace el `healthCheck` del contenedor ([§6.5](#65-despliegue-continuo-con-github-actions)) |
 
 ---
 
