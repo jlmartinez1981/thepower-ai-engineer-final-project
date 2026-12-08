@@ -24,7 +24,12 @@
           display: grid; place-items: center; font-size: 22px; flex: none; }
   header h1 { font-size: 18px; margin: 0; }
   header p { margin: 0; font-size: 13px; color: var(--suave); }
-  header button { margin-left: auto; }
+  header .controles { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+  select { font: inherit; font-size: 13.5px; cursor: pointer; border-radius: 12px;
+           border: 1px solid var(--borde); background: var(--panel); color: var(--texto); padding: 8px 10px; }
+  select:focus { outline: 2px solid var(--acento); outline-offset: 0; }
+  .chip-modelo { background: var(--acento-suave); color: var(--acento); border-radius: 999px;
+                 padding: 1px 9px; font-weight: 600; }
   #chat { flex: 1; overflow-y: auto; padding: 20px 0; display: flex; flex-direction: column; gap: 14px; }
   .fila { display: flex; flex-direction: column; max-width: 85%; }
   .fila.yo { align-self: flex-end; align-items: flex-end; }
@@ -61,7 +66,10 @@
       <h1>Asistente de gastos</h1>
       <p id="estado">Notas de gasto, dietas, viajes y justificantes</p>
     </div>
-    <button id="nueva" type="button" title="Empezar una conversación nueva">Nueva conversación</button>
+    <div class="controles">
+      <select id="modelo" aria-label="Modelo que responde"><option>cargando…</option></select>
+      <button id="nueva" type="button" title="Empezar una conversación nueva">Nueva conversación</button>
+    </div>
   </header>
 
   <main id="chat" aria-live="polite"></main>
@@ -91,6 +99,7 @@
   const chat = document.getElementById("chat");
   const texto = document.getElementById("texto");
   const enviar = document.getElementById("enviar");
+  const selModelo = document.getElementById("modelo");
 
   function nuevoHilo() { return "web-" + Math.random().toString(36).slice(2, 10); }
   let hilo;
@@ -113,9 +122,10 @@
     const d = document.createElement("details");
     d.className = "como";
     const s = document.createElement("summary");
-    s.innerHTML = `<span class="chip-ruta"></span><span></span>`;
+    s.innerHTML = `<span class="chip-ruta"></span><span class="chip-modelo"></span><span></span>`;
     s.children[0].textContent = RUTAS[r.ruta] || r.ruta || "?";
-    s.children[1].textContent = `${r.segundos} s · ${r.modelo} · ver cómo lo ha resuelto`;
+    s.children[1].textContent = r.modelo;   // el modelo QUE RESPONDIO, no el del desplegable
+    s.children[2].textContent = `${r.segundos} s · ver cómo lo ha resuelto`;
     d.appendChild(s);
     const pre = document.createElement("pre");
     pre.textContent = r.datos || "(sin datos: ha respondido solo con el modelo)";
@@ -141,7 +151,7 @@
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ hilo, mensaje }),
+        body: JSON.stringify({ hilo, mensaje, modelo: selModelo.value }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const r = await res.json();
@@ -165,10 +175,27 @@
     burbuja("bot", "Conversación nueva: no recuerdo nada de la anterior. ¿En qué te ayudo?");
   });
 
+  // El servidor manda QUE modelos hay: en local llama3.1 + Gemini, en Azure gpt-4.1-mini + Gemini.
+  // La web no los conoce de antemano, asi que la misma pagina vale en los dos entornos.
+  selModelo.addEventListener("change", () => {
+    try { localStorage.setItem("modelo", selModelo.value); } catch (e) {}
+  });
+
   burbuja("bot", "¡Hola! Soy el asistente de la mesa de gastos");
   fetch("/salud").then((r) => r.json()).then((s) => {
-    document.getElementById("estado").textContent = `Conectado · modelo ${s.modelo}`;
-  }).catch(() => {});
+    let guardado = null;
+    try { guardado = localStorage.getItem("modelo"); } catch (e) {}
+    selModelo.innerHTML = "";
+    (s.modelos || [{ id: s.modelo, proveedor: "", donde: "" }]).forEach((m) => {
+      const o = document.createElement("option");
+      o.value = m.id;
+      o.textContent = m.proveedor ? `${m.id} · ${m.proveedor} (${m.donde})` : m.id;
+      selModelo.appendChild(o);
+    });
+    // Si el modelo guardado ya no existe en este entorno, se cae al primero (el del entorno).
+    selModelo.value = [...selModelo.options].some((o) => o.value === guardado) ? guardado : s.modelo;
+    document.getElementById("estado").textContent = `Conectado · MCP en ${s.mcp}`;
+  }).catch(() => { selModelo.innerHTML = "<option value=''>por defecto</option>"; });
 </script>
 </body>
 </html>

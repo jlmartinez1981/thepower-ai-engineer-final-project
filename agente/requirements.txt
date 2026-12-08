@@ -12,6 +12,7 @@ httpx>=0.28
 python-dotenv>=1.0
 langfuse>=3.0
 langchain-openai>=1.0  # Azure OpenAI: el LLM de la version en la nube
+langchain-google-genai>=4.5  # Gemini: el tercer cerebro, elegible desde la web
 fastapi>=0.115  # la web del chatbot (web.py)
 uvicorn>=0.32
 psycopg-pool>=3.2  # memoria en Neon compartida por todas las peticiones de la web

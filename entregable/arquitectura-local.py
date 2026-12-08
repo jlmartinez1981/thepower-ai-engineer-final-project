@@ -58,8 +58,8 @@ ax.text(3.60, 7.71, "TU PORTÁTIL", color=AZUL, fontsize=11.5, fontweight="bold"
 caja(3.62, 6.40, 6.96, 1.18, "chatbot · uvicorn web:app --port 8080",
      ["FastAPI (web.py) + static/index.html",
       "el grafo de agente.py: router → nodos → responder"], color=AZUL, ts=13.2)
-caja(3.62, 4.78, 3.33, 1.25, "Ollama · :11434",
-     ["llama3.1 redacta la respuesta", "(o Azure OpenAI si hay endpoint)"], color=MORADO, ts=13, ss=9.3)
+caja(3.62, 4.78, 3.33, 1.25, "El LLM · Ollama :11434",
+     ["llama3.1 redacta la respuesta", "o Gemini: lo elige la web"], color=MORADO, ts=12.2, ss=9.3)
 caja(7.25, 4.78, 3.33, 1.25, "servidor MCP · :8000",
      ["MCP_TRANSPORT=http python server.py",
       "consultar_gasto · convertir_precio"], color=VERDE, ts=13, ss=9.3)

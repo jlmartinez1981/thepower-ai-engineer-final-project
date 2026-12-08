@@ -25,7 +25,7 @@ VERSION=${VERSION:-v$(date +%Y%m%d%H%M)}
 # Lee una variable del .env SIN ejecutarlo (las URLs de Postgres llevan & y ? que bash interpretaria)
 leer() { grep -E "^$1=" .env | head -1 | cut -d= -f2-; }
 DATABASE_URL=$(leer DATABASE_URL); LF_PK=$(leer LANGFUSE_PUBLIC_KEY); LF_SK=$(leer LANGFUSE_SECRET_KEY)
-LF_HOST=$(leer LANGFUSE_HOST)
+LF_HOST=$(leer LANGFUSE_HOST); GEM_KEY=$(leer GEMINI_API_KEY)
 : "${DATABASE_URL:?Falta DATABASE_URL en el .env}" "${LF_PK:?Falta LANGFUSE_PUBLIC_KEY}" "${LF_SK:?Falta LANGFUSE_SECRET_KEY}"
 
 echo "== 1. Extension y proveedores (solo la primera vez tarda)"
@@ -75,7 +75,14 @@ SECRETOS=(db="$DATABASE_URL" lfpk="$LF_PK" lfsk="$LF_SK" aoaikey="$AO_KEY")
 VARIABLES=(DATABASE_URL=secretref:db LANGFUSE_PUBLIC_KEY=secretref:lfpk LANGFUSE_SECRET_KEY=secretref:lfsk
   LANGFUSE_HOST="${LF_HOST:-https://cloud.langfuse.com}" AZURE_OPENAI_API_KEY=secretref:aoaikey
   AZURE_OPENAI_ENDPOINT="$AO_ENDPOINT" AZURE_OPENAI_DEPLOYMENT=gpt-4.1-mini OPENAI_API_VERSION=2024-10-21
-  MCP_URL=http://mcp-tienda)
+  MCP_URL=http://mcp-tienda CLOUD=azure)
+# Gemini es opcional: si hay clave en el .env, la web desplegada ofrece gpt-4.1-mini Y Gemini en
+# su desplegable. Si no la hay no se manda nada (un secreto vacio hace fallar a az containerapp).
+if [ -n "$GEM_KEY" ]; then
+  SECRETOS+=(gemkey="$GEM_KEY")
+  VARIABLES+=(GEMINI_API_KEY=secretref:gemkey)
+  echo "   (con Gemini: el desplegable de la web ofrecera dos modelos)"
+fi
 if az containerapp show -n chatbot-tienda -g "$RG" -o none 2>/dev/null; then
   az containerapp secret set -n chatbot-tienda -g "$RG" --secrets "${SECRETOS[@]}" -o none
   az containerapp update -n chatbot-tienda -g "$RG" --image "$ACR.azurecr.io/chatbot-tienda:$VERSION" \

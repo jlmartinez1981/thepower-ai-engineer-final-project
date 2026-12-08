@@ -2,6 +2,8 @@
 
 **Máster AI Engineer · Sesión 20.** Un chatbot web interno que atiende a los empleados de una empresa: consulta sus notas de gasto, convierte importes a otras divisas, responde con la política de gastos y viajes, y recuerda cada conversación. Todo el máster junto en un solo proyecto, desplegado en **Azure** con **CI/CD**.
 
+> 🔗 **Repositorio:** <https://github.com/jlmartinez1981/thepower-ai-engineer-final-project>
+>
 > 📘 **La documentación completa del proyecto está en [`entregable/jlmartinez_entrega_proyecto_final.md`](entregable/jlmartinez_entrega_proyecto_final.md)**: arquitectura explicada, diagramas, instalación local paso a paso y la batería de comprobaciones que respalda la memoria.
 
 ![Arquitectura del proyecto final en Azure](arquitectura.png)
@@ -14,9 +16,9 @@
  │     web.py + agente LangGraph: router → gasto | precio | rag | charla       │
  │        │                       │                                            │
  │        ▼                       ▼                                            │
- │  Azure OpenAI           mcp-tienda  (Container App, INTERNA: solo la ve     │
- │  gpt-4.1-mini           el chatbot) · tools consultar_gasto y               │
- │                         convertir_precio                                    │
+ │  El LLM                 mcp-tienda  (Container App, INTERNA: solo la ve     │
+ │  gpt-4.1-mini (Azure)   el chatbot) · tools consultar_gasto y               │
+ │  o gemini-3.5-flash-lite  convertir_precio                                  │
  └───────────┬───────────────────────────────────────────────┬────────────────┘
              ▼                                               ▼
      Neon (Postgres): memoria de cada                LangFuse Cloud:
@@ -26,6 +28,7 @@
 | Pieza | Sesión | Dónde está |
 |---|---|---|
 | Grafo con estado, router y nodos | S5, S14 | `agente/agente.py`, `agente/router.py` |
+| Selector de modelo en la web | S20 | `agente/config.py`, `agente/static/index.html` |
 | Memoria persistente (checkpointer en Postgres) | S9 | Neon |
 | RAG con PGVector | S9, S10 | `agente/rag.py`, `agente/docs/` |
 | Herramientas por MCP | S15 | `mcp/server.py` |
@@ -55,7 +58,7 @@ proyecto-final/
 │   ├── router.py rag.py herramientas.py config.py
 │   ├── docs/              la política de gastos y viajes (el RAG): 23 reglas
 │   ├── scripts/bbdd/      neon_esquema.sql: el DDL completo, sin pasar por Python
-│   ├── tests/             20 tests sin LLM, sin base de datos y sin red
+│   ├── tests/             34 tests sin LLM, sin base de datos y sin red
 │   └── Dockerfile
 ├── mcp/                   el servidor MCP de las herramientas
 │   ├── server.py  datos/  tests/  Dockerfile
@@ -80,6 +83,8 @@ proyecto-final/
 ```bash
 cp .env.example .env      # y rellena DATABASE_URL y las claves de LangFuse
 ```
+
+Opcional: `GEMINI_API_KEY` añade un segundo modelo al desplegable de la web. Con `CLOUD=aws` es obligatoria, porque allí es el único.
 
 En Neon conviene crear una base de datos **propia y vacía** (por ejemplo `neondb_final_project`) en lugar de la `neondb` por defecto: el proyecto crea sus tablas en `public` y así no se mezclan con las de otros ejercicios.
 
@@ -108,7 +113,19 @@ Dos detalles que ahorran disgustos:
 - **Invoca el intérprete por su ruta** (`.venv/bin/python`). El repo tiene dos entornos virtuales hermanos y encadenar activaciones provoca `ModuleNotFoundError: No module named 'httpx'`.
 - **Instala `torch` solo-CPU antes que `requirements.txt`**, igual que hace el `Dockerfile`: si no, pip descarga la versión con CUDA (~2,5 GB en vez de ~200 MB).
 
-Si en el `.env` falta `AZURE_OPENAI_ENDPOINT` **o** `AZURE_OPENAI_API_KEY`, el modelo es **llama3.1 con Ollama** en tu portátil. Con los dos puestos, es **Azure OpenAI**. El grafo es el mismo: solo cambia `config.crear_llm()`. Así el `.env` puede conservar las líneas de Azure vacías o con el placeholder sin tener que comentarlas.
+Si en el `.env` falta `AZURE_OPENAI_ENDPOINT` **o** `AZURE_OPENAI_API_KEY`, el modelo por defecto es **llama3.1 con Ollama** en tu portátil. Con los dos puestos, es **Azure OpenAI**. El grafo es el mismo: solo cambia `config.crear_llm()`. Así el `.env` puede conservar las líneas de Azure vacías o con el placeholder sin tener que comentarlas.
+
+**Y el modelo se elige desde la web.** La cabecera tiene un desplegable que ofrece el modelo del entorno más **`gemini-3.5-flash-lite`** si el `.env` trae `GEMINI_API_KEY` (gratis en <https://aistudio.google.com/apikey>):
+
+Qué ofrece el desplegable lo decide la variable `CLOUD` (`local` por defecto; `azure/desplegar.sh` la pone a `azure`):
+
+| `CLOUD` | Desplegable |
+|---|---|
+| `local` | `llama3.1` (Ollama) + `gemini-3.5-flash-lite` |
+| `azure` | `gpt-4.1-mini` + `gemini-3.5-flash-lite` |
+| `aws` | solo `gemini-3.5-flash-lite` — allí no hay Ollama ni recurso de Azure, aunque el `.env` traiga sus claves |
+
+Se puede cambiar a mitad de conversación: la memoria está en Neon, no en el cliente del modelo. Por terminal es `--modelo`: `.venv/bin/python agente.py --hilo ana --modelo gemini-3.5-flash-lite "Hola"`.
 
 También funciona por terminal, como en clase: `.venv/bin/python agente.py --hilo ana "Hola, soy Ana"`.
 
@@ -139,7 +156,7 @@ Crea un repositorio **vacío** en github.com/new y súbelo (S18):
 ```bash
 git init && git add . && git commit -m "Proyecto final"
 git branch -M main
-git remote add origin https://github.com/TU-USUARIO/proyecto-final.git
+git remote add origin https://github.com/jlmartinez1981/thepower-ai-engineer-final-project.git
 git push -u origin main
 ```
 
@@ -147,12 +164,12 @@ En **Settings → Secrets and variables → Actions**:
 - Secrets `LANGFUSE_PUBLIC_KEY` y `LANGFUSE_SECRET_KEY`.
 - Variable `LANGFUSE_HOST`.
 
-Cada push lanza `ci.yml`: ruff y pytest de las dos piezas (**20 + 8 = 28 tests**) más el smoke test de los secretos.
+Cada push lanza `ci.yml`: ruff y pytest de las dos piezas (**34 + 8 = 42 tests**) más el smoke test de los secretos.
 
 ## Paso 4 · La CD: push y se despliega solo
 
 ```bash
-REPO=TU-USUARIO/proyecto-final bash azure/conectar_github.sh
+REPO=jlmartinez1981/thepower-ai-engineer-final-project bash azure/conectar_github.sh
 ```
 
 Imprime tres valores. Guárdalos como Secrets del repositorio: `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` y `AZURE_SUBSCRIPTION_ID`.
@@ -175,6 +192,7 @@ Borra el grupo de recursos entero y comprueba que no queda nada. El entorno de C
 |---|---|
 | Container Apps (escalan a cero) | Céntimos por hora de uso real |
 | Azure OpenAI `gpt-4.1-mini` | Céntimos por cientos de preguntas |
+| Gemini `gemini-3.5-flash-lite` | Capa gratuita de Google AI |
 | Registro de imágenes (Basic) | El único fijo: unos pocos euros al mes. **Bórralo al terminar** |
 
 ## Si algo falla
@@ -184,6 +202,7 @@ Borra el grupo de recursos entero y comprueba que no queda nada. El entorno de C
 | La primera pregunta da error o tarda | La app estaba en cero réplicas: espera un minuto y repite |
 | `consultar_gasto` falla en Azure | `mcp-tienda` sin ingress o `MCP_URL` distinto de `http://mcp-tienda` |
 | `relation "gastos_fragmentos" does not exist` | Falta indexar: `.venv/bin/python rag.py --indexar` |
+| El desplegable ofrece un modelo que no existe allí | Falta `CLOUD` en el entorno: `/salud` lo devuelve, comprueba que no diga `local` en la nube |
 | `ModuleNotFoundError` al arrancar en local | El entorno virtual no está activo: usa `.venv/bin/python` |
 | La CD falla en «Entrar en Azure» | Faltan los 3 Secrets de Azure o el repo no coincide con el de `conectar_github.sh` |
 | La CI sale roja en `secretos` | Faltan los Secrets de LangFuse o la variable `LANGFUSE_HOST` |

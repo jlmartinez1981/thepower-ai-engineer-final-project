@@ -3,13 +3,14 @@
     router (reglas, S14) -> gasto | precio   (tools MCP en Azure, S15)
                         -> rag              (PGVector en Neon, S9-S10)
                         -> charla
-                        -> responder        (Azure OpenAI en la nube, o llama3.1 con Ollama en local)
+                        -> responder        (el modelo lo elige el usuario: ver config.modelos())
     memoria: checkpointer de LangGraph en Postgres (Neon, S9) · trazas: LangFuse (S6, S18)
 
 Uso:
     python agente.py --hilo ana "Hola, soy Ana"      un mensaje (cada ejecucion es un proceso nuevo)
     python agente.py --hilo ana                       modo chat por consola
     python agente.py --hilo ana --historial           ver lo que el agente recuerda de ese hilo
+    python agente.py --hilo ana --modelo gemini-3.5-flash-lite "Hola"   elegir el LLM (como el desplegable de la web)
 """
 
 import argparse
@@ -45,6 +46,7 @@ class Estado(TypedDict):
     ruta: str
     datos: str  # contexto para el LLM: fragmentos del RAG o resultado de una tool
     ultimo_gasto: dict  # sobrevive entre turnos gracias al checkpointer: "¿y eso en dolares?"
+    modelo: str  # el LLM elegido en la web; sin reducer, gana el ultimo que se mande (S5)
 
 
 def _ultimo(estado: Estado) -> str:
@@ -107,20 +109,36 @@ def nodo_precio(estado: Estado) -> dict:
     return {"datos": f"[tool convertir_precio] {resultado}"}
 
 
-def nodo_responder(estado: Estado, llm) -> dict:
+_LLMS: dict = {}  # un cliente por modelo, creado la primera vez que alguien lo elige y reutilizado despues
+
+
+def llm_de(modelo: str):
+    """El cliente del modelo pedido. Se cachea: crear uno en cada turno abriria una sesion HTTP nueva."""
+    if modelo not in _LLMS:
+        _LLMS[modelo] = config.crear_llm(modelo)
+    return _LLMS[modelo]
+
+
+def nodo_responder(estado: Estado, llm=None) -> dict:
+    """Responde con el modelo que trae el estado. En los tests se inyecta un LLM falso y manda ese."""
+    modelo = estado.get("modelo") or config.MODELO
     datos = estado.get("datos") or "(sin datos)"
     mensajes = [SystemMessage(f"{SYSTEM}\n\nDATOS:\n{datos}"), *estado["messages"][-VENTANA:]]
     t0 = time.time()
-    respuesta = llm.invoke(mensajes)
-    print(f"  [llm] {config.MODELO} {time.time() - t0:.0f} s")
-    return {"messages": [AIMessage(respuesta.content)]}
+    respuesta = (llm or llm_de(modelo)).invoke(mensajes)
+    print(f"  [llm] {modelo} {time.time() - t0:.0f} s")
+    # .text y no .content: Gemini 3.x devuelve una LISTA de bloques, no una cadena, y en la burbuja
+    # de la web se veria el JSON crudo. .text concatena solo el texto en los tres modelos.
+    return {"messages": [AIMessage(respuesta.text)]}
 
 
 # ---------------- grafo ----------------
 def construir(llm=None, checkpointer=None):
-    """El grafo completo. En los tests se le pasa un LLM falso y memoria en RAM."""
-    if llm is None:
-        llm = config.crear_llm()  # Azure OpenAI en la nube, Ollama en local (ver config.py)
+    """El grafo completo. En los tests se le pasa un LLM falso y memoria en RAM.
+
+    Sin llm el grafo NO fija un modelo al compilarse: lo resuelve en cada turno a partir del estado,
+    que es lo que permite cambiarlo desde el desplegable de la web sin reconstruir nada.
+    """
     g = StateGraph(Estado)
     g.add_node("router", nodo_router)
     g.add_node("rag", nodo_rag)
@@ -137,19 +155,22 @@ def construir(llm=None, checkpointer=None):
     return g.compile(checkpointer=checkpointer)
 
 
-def turno(grafo, hilo: str, mensaje: str) -> str:
+def turno(grafo, hilo: str, mensaje: str, modelo: str = "") -> str:
     """Un mensaje del empleado = una invocacion del grafo = una traza en LangFuse."""
     cfg = {"configurable": {"thread_id": hilo}}  # el hilo es la "conversacion" que guarda el checkpointer
+    entrada = {"messages": [HumanMessage(mensaje)]}
+    if modelo:
+        entrada["modelo"] = modelo  # solo si se pide: sin reducer, mandarlo vacio borraria el del hilo
     if not config.langfuse_activo():
-        return grafo.invoke({"messages": [HumanMessage(mensaje)]}, cfg)["messages"][-1].content
+        return grafo.invoke(entrada, cfg)["messages"][-1].content
     from langfuse import get_client, propagate_attributes
     from langfuse.langchain import CallbackHandler
 
     lf = get_client()
     with lf.start_as_current_observation(as_type="span", name="agente-gastos", input=mensaje) as traza:
-        with propagate_attributes(session_id=hilo, user_id=hilo, tags=["s20", config.MODELO]):
+        with propagate_attributes(session_id=hilo, user_id=hilo, tags=["s20", modelo or config.MODELO]):
             cfg["callbacks"] = [CallbackHandler()]  # cada nodo del grafo y la llamada al LLM, dentro de la traza
-            salida = grafo.invoke({"messages": [HumanMessage(mensaje)]}, cfg)["messages"][-1].content
+            salida = grafo.invoke(entrada, cfg)["messages"][-1].content
         traza.update(output=salida)
         lf.set_current_trace_as_public()  # demo de clase: la traza se ve sin login
         ULTIMA_TRAZA[hilo] = lf.get_trace_url()
@@ -162,6 +183,7 @@ def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--hilo", default="demo")
     p.add_argument("--historial", action="store_true")
+    p.add_argument("--modelo", default="", help="por defecto, el del entorno (ver config.modelos())")
     p.add_argument("mensaje", nargs="*")
     a = p.parse_args()
     from langgraph.checkpoint.postgres import PostgresSaver
@@ -174,12 +196,12 @@ def main() -> None:
             estado = grafo.get_state({"configurable": {"thread_id": a.hilo}}).values
             for m in estado.get("messages", []):
                 print(f"{'Empleado' if m.type == 'human' else 'Agente  '}: {m.content}")
-            print(f"ultimo_gasto: {estado.get('ultimo_gasto')}")
+            print(f"ultimo_gasto: {estado.get('ultimo_gasto')}  ·  modelo: {estado.get('modelo') or config.MODELO}")
             return
         mensajes = [" ".join(a.mensaje)] if a.mensaje else iter(lambda: input("Tu: "), "salir")
         for m in mensajes:
             print(f"Empleado [{a.hilo}]: {m}")
-            print(f"Agente: {turno(grafo, a.hilo, m)}")
+            print(f"Agente: {turno(grafo, a.hilo, m, a.modelo)}")
 
 
 if __name__ == "__main__":

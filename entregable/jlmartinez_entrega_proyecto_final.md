@@ -13,8 +13,9 @@ Azure y la CI/CD, ver el [README raíz](../README.md).
 | **Autor** | José Luis Martínez |
 | **Entrega** | Sesión 20 · Proyecto final |
 | **Fecha** | 8 de diciembre de 2026 |
-| **Repositorio** | `agente/` + `mcp/` + `azure/` + `.github/workflows/` |
-| **Evidencias** | 21 capturas y 4 diagramas en [`entregable/`](.) |
+| **Repositorio** | <https://github.com/jlmartinez1981/thepower-ai-engineer-final-project> |
+| **Paquetes** | `agente/` + `mcp/` + `azure/` + `.github/workflows/` |
+| **Evidencias** | 23 capturas y 4 diagramas en [`entregable/`](.) |
 
 ---
 
@@ -27,14 +28,15 @@ Azure y la CI/CD, ver el [README raíz](../README.md).
   - [2.2 Los paquetes y qué contiene cada uno](#22-los-paquetes-y-qué-contiene-cada-uno)
   - [2.3 El grafo](#23-el-grafo)
   - [2.4 Decisión de diseño: el LLM propone, el código dispone](#24-decisión-de-diseño-el-llm-propone-el-código-dispone)
-  - [2.5 El servidor MCP](#25-el-servidor-mcp)
-  - [2.6 El mismo grafo en Azure](#26-el-mismo-grafo-en-azure)
-  - [2.7 Persistencia en Neon · qué tablas se crean](#27-persistencia-en-neon--qué-tablas-se-crean)
-  - [2.8 Cómo se recuerda cada hilo, paso a paso](#28-cómo-se-recuerda-cada-hilo-paso-a-paso)
-  - [2.9 Cambiar de dominio sin tocar el grafo](#29-cambiar-de-dominio-sin-tocar-el-grafo)
+  - [2.5 Tres cerebros, un grafo: elegir el modelo desde la web](#25-tres-cerebros-un-grafo-elegir-el-modelo-desde-la-web)
+  - [2.6 El servidor MCP](#26-el-servidor-mcp)
+  - [2.7 El mismo grafo en Azure](#27-el-mismo-grafo-en-azure)
+  - [2.8 Persistencia en Neon · qué tablas se crean](#28-persistencia-en-neon--qué-tablas-se-crean)
+  - [2.9 Cómo se recuerda cada hilo, paso a paso](#29-cómo-se-recuerda-cada-hilo-paso-a-paso)
+  - [2.10 Cambiar de dominio sin tocar el grafo](#210-cambiar-de-dominio-sin-tocar-el-grafo)
 - [3. Instalación del entorno local, paso a paso](#3-instalación-del-entorno-local-paso-a-paso)
   - [3.0 Requisitos previos](#30-requisitos-previos)
-  - [3.1 Credenciales](#31-credenciales)
+  - [3.1 Clonar y credenciales](#31-clonar-y-credenciales)
   - [3.2 Componente 1 · Servidor MCP](#32-componente-1--servidor-mcp)
   - [3.3 Componente 2 · El agente y su web](#33-componente-2--el-agente-y-su-web)
   - [3.4 Componente 3 · Indexar el RAG](#34-componente-3--indexar-el-rag)
@@ -52,14 +54,23 @@ Azure y la CI/CD, ver el [README raíz](../README.md).
   - [4.7 Herramientas por MCP · evidencia 6](#47-herramientas-por-mcp--evidencia-6)
   - [4.8 Trazas · evidencia 7](#48-trazas--evidencia-7)
   - [4.9 Lo que el agente NO sabe · evidencia 8](#49-lo-que-el-agente-no-sabe--evidencia-8)
-  - [4.10 Calidad y CI · evidencia 9](#410-calidad-y-ci--evidencia-9)
-  - [4.11 Health checks · evidencia 10](#411-health-checks--evidencia-10)
-  - [4.12 Atajo: evidencia en crudo](#412-atajo-evidencia-en-crudo)
-- [5. Variables de entorno](#5-variables-de-entorno)
-- [6. Estructura del repositorio](#6-estructura-del-repositorio)
-- [7. Problemas frecuentes](#7-problemas-frecuentes)
-- [8. Sobre los diagramas](#8-sobre-los-diagramas)
-
+  - [4.10 Dos modelos en el mismo hilo · evidencia 9](#410-dos-modelos-en-el-mismo-hilo--evidencia-9)
+  - [4.11 Calidad y CI · evidencia 10](#411-calidad-y-ci--evidencia-10)
+  - [4.12 Health checks · evidencia 11](#412-health-checks--evidencia-11)
+  - [4.13 Atajo: evidencia en crudo](#413-atajo-evidencia-en-crudo)
+- [5. Despliegue en Azure, paso a paso](#5-despliegue-en-azure-paso-a-paso)
+  - [5.1 Crear la cuenta gratuita](#51-crear-la-cuenta-gratuita)
+  - [5.2 El obstáculo real: la cuota de Azure OpenAI](#52-el-obstáculo-real-la-cuota-de-azure-openai)
+  - [5.3 Instalar la Azure CLI](#53-instalar-la-azure-cli)
+  - [5.4 Desplegar: un solo comando](#54-desplegar-un-solo-comando)
+  - [5.5 Comprobar que funciona](#55-comprobar-que-funciona)
+  - [5.6 Despliegue continuo con GitHub Actions](#56-despliegue-continuo-con-github-actions)
+  - [5.7 Costes y apagado](#57-costes-y-apagado)
+  - [5.8 Si la cuota bloquea el despliegue](#58-si-la-cuota-bloquea-el-despliegue)
+- [6. Variables de entorno](#6-variables-de-entorno)
+- [7. Estructura del repositorio](#7-estructura-del-repositorio)
+- [8. Problemas frecuentes](#8-problemas-frecuentes)
+- [9. Sobre los diagramas](#9-sobre-los-diagramas)
 ---
 
 ## 1. Qué hace
@@ -87,6 +98,7 @@ El proyecto se desarrolla con estos recursos, que condicionan las decisiones de 
 |---|---|---|
 | **Azure** | 200 € | **Solo 30 días** |
 | **AWS** | 180 € | — |
+| **Google AI (Gemini)** | capa gratuita | — |
 
 **Azure es el destino del despliegue** y los 200 € cubren de sobra lo que consume el proyecto
 (ver la tabla de costes del [README raíz](../README.md)), pero la ventana de **30 días** es la
@@ -98,10 +110,17 @@ Los créditos de **AWS** no los usa la arquitectura actual: no hay ningún compo
 allí. Quedan como alternativa si hiciera falta un plan B tras la caducidad de Azure.
 
 **El modelo tiene siempre una alternativa gratuita**, y eso es lo que de verdad quita riesgo al
-calendario: si los créditos se agotan, basta con vaciar las dos variables de Azure en el `.env`
-para que [`config.crear_llm()`](../agente/config.py) vuelva a **llama3.1 con Ollama**, en local y
-sin coste. Los *embeddings* del RAG ya se calculan siempre en local con `sentence-transformers`,
-así que esa mitad del sistema no depende de ningún proveedor de pago.
+calendario. De hecho tiene dos, y las dos están disponibles **desde el desplegable de la web**
+(ver [§2.5](#25-tres-cerebros-un-grafo-elegir-el-modelo-desde-la-web)):
+
+- **`llama3.1` con Ollama**, en el portátil, sin coste y sin red.
+- **`gemini-3.5-flash-lite`** con la capa gratuita de Google AI: un modelo en la nube, con tiempos
+  de nube, que no consume créditos de Azure.
+
+Si los 200 € se agotan o la cuota de Azure OpenAI no se concede, no hay que tocar código ni
+redesplegar: se cambia el modelo en el desplegable. Los *embeddings* del RAG ya se calculan
+siempre en local con `sentence-transformers`, así que esa mitad del sistema nunca dependió de
+ningún proveedor de pago.
 
 ---
 
@@ -115,7 +134,7 @@ así que esa mitad del sistema no depende de ningún proveedor de pago.
 |---|---|---|---|
 | **Web + agente** | [`agente/web.py`](../agente/web.py), [`agente/agente.py`](../agente/agente.py) | `uvicorn web:app` | 8080 (local) / 8000 (contenedor) |
 | **Servidor MCP** | [`mcp/server.py`](../mcp/server.py) | `python server.py` | 8000 |
-| **LLM** | [`agente/config.py`](../agente/config.py) | Ollama local, o Azure OpenAI | 11434 / HTTPS |
+| **LLM** | [`agente/config.py`](../agente/config.py) | Ollama local, Azure OpenAI o Gemini · lo elige el usuario ([§2.5](#25-tres-cerebros-un-grafo-elegir-el-modelo-desde-la-web)) | 11434 / HTTPS |
 | **Indexador RAG** | [`agente/rag.py`](../agente/rag.py) | script puntual | — |
 | **Base de datos** | Neon (Postgres gestionado) | externo | — |
 | **Trazas** | LangFuse Cloud | externo | — |
@@ -150,13 +169,13 @@ Siete módulos, ninguno de más de 200 líneas, cada uno con una responsabilidad
 
 | Módulo | Líneas | Lo más importante que contiene |
 |---|---:|---|
-| [`agente.py`](../agente/agente.py) | 186 | El **corazón**. `Estado(TypedDict)` con los cuatro campos del estado; los cinco nodos (`nodo_router`, `nodo_rag`, `nodo_gasto`, `nodo_precio`, `nodo_responder`); `construir()`, que monta y compila el `StateGraph`; `turno()`, que ejecuta un mensaje y abre la traza; el prompt `SYSTEM`; y las dos constantes que se defienden en la memoria: `UMBRAL = 0.72` y `VENTANA = 8` |
+| [`agente.py`](../agente/agente.py) | 208 | El **corazón**. `Estado(TypedDict)` con los cinco campos del estado; los cinco nodos (`nodo_router`, `nodo_rag`, `nodo_gasto`, `nodo_precio`, `nodo_responder`); `construir()`, que monta y compila el `StateGraph`; `turno()`, que ejecuta un mensaje y abre la traza; el prompt `SYSTEM`; `llm_de()`, que cachea un cliente por modelo; y las dos constantes que se defienden en la memoria: `UMBRAL = 0.72` y `VENTANA = 8` |
 | [`router.py`](../agente/router.py) | 55 | La **decisión sin LLM**. `decidir()` devuelve una de las cuatro `Ruta`; los extractores `numero_gasto()`, `moneda()` e `importe()` (regex); `normalizar()` (minúsculas y sin tildes); y los dos diccionarios de dominio, `MONEDAS` y `TEMAS_DOCS` |
 | [`rag.py`](../agente/rag.py) | 110 | El **RAG**. `trocear()` (un fragmento = una regla), `embedding()` (MiniLM, 384 dims), `indexar()` (crea la tabla, la vacía y la rellena) y `recuperar()` (top-k por coseno, con reintento si Neon cerró la conexión). También `MODELO_EMB`, que es lo que fija la dimensión del vector |
 | [`herramientas.py`](../agente/herramientas.py) | 25 | El **cliente MCP**. `llamar_tool()`, que es un `tools/call` síncrono y devuelve `(texto, milisegundos)`. Todo el acoplamiento con el otro paquete cabe aquí: una URL |
-| [`config.py`](../agente/config.py) | 49 | El **único sitio que lee el entorno**. `crear_llm()` (Azure OpenAI o Ollama), el flag `AZURE_OPENAI`, las constantes `MODELO`, `MCP_URL`, `DATABASE_URL`, `TABLA_RAG`, y `faltan()` / `langfuse_activo()`, que informan sin imprimir jamás un valor |
-| [`web.py`](../agente/web.py) | 78 | La **capa HTTP**. `ciclo_de_vida()` (el *lifespan*: abre el pool a Neon, llama a `setup()` y compila el grafo **una sola vez**), el modelo `Mensaje` de Pydantic con sus límites, y las tres rutas `/`, `/api/chat` y `/salud` |
-| [`static/index.html`](../agente/static/index.html) | 174 | La **interfaz**, sin framework ni build. Genera el `thread_id` y lo guarda en `localStorage`, pinta el chip de la ruta y el panel plegable con `datos` y el enlace a la traza |
+| [`config.py`](../agente/config.py) | 113 | El **único sitio que lee el entorno**. `crear_llm(modelo)` (Azure OpenAI, Gemini u Ollama) y `modelos()`, que arma la lista del desplegable; los flags `AZURE_OPENAI` y `GEMINI`; `CLOUD`, que dice en qué proveedor corre esto; las constantes `MODELO`, `MODELO_AZURE`, `MODELO_OLLAMA`, `MODELO_GEMINI`, `MCP_URL`, `DATABASE_URL`, `TABLA_RAG`; y `faltan()` / `langfuse_activo()`, que informan sin imprimir jamás un valor |
+| [`web.py`](../agente/web.py) | 89 | La **capa HTTP**. `ciclo_de_vida()` (el *lifespan*: abre el pool a Neon, llama a `setup()` y compila el grafo **una sola vez**), el modelo `Mensaje` de Pydantic con sus límites —incluido `modelo`, que se valida contra `config.modelos()` antes de usarlo—, y las tres rutas `/`, `/api/chat` y `/salud` |
+| [`static/index.html`](../agente/static/index.html) | 201 | La **interfaz**, sin framework ni build. Genera el `thread_id` y lo guarda en `localStorage`, rellena el desplegable de modelos con lo que le dice `/salud`, pinta los chips de ruta y modelo, y el panel plegable con `datos` y el enlace a la traza |
 
 Y cuatro carpetas:
 
@@ -164,7 +183,7 @@ Y cuatro carpetas:
 |---|---|
 | [`docs/`](../agente/docs/) | El corpus del RAG: `dietas.txt` (6 reglas), `viajes.txt` (7), `justificantes.txt` (5), `reembolsos.txt` (5) = **23** |
 | [`scripts/`](../agente/scripts/) | `check_langfuse.py`, el *smoke test* de secretos que ejecuta la CI; y `bbdd/neon_esquema.sql`, el DDL completo |
-| [`tests/`](../agente/tests/) | **20 tests**: 9 de `test_router.py`, 8 de `test_config.py`, 3 de `test_grafo.py` (con LLM falso y memoria en RAM) |
+| [`tests/`](../agente/tests/) | **34 tests**: 9 de `test_router.py`, 22 de `test_config.py` (el interruptor del LLM y qué modelos ofrece cada valor de `CLOUD`), 3 de `test_grafo.py` (con LLM falso y memoria en RAM) |
 | `Dockerfile` | La imagen. El orden de capas es deliberado: primero `torch` solo-CPU, luego el resto, y el modelo de embeddings **se descarga al construir**, no en la primera pregunta |
 
 #### El paquete `mcp/` · el servidor de herramientas
@@ -245,7 +264,86 @@ En un dominio de gastos el argumento es más fuerte que en uno de consumo: un l�
 importe inventado no son un fallo cosmético, son un error que llega a una nómina. Por eso el
 importe lo extrae una regex, el tipo de cambio lo da el BCE, y el LLM solo redacta.
 
-### 2.5 El servidor MCP
+### 2.5 Tres cerebros, un grafo: elegir el modelo desde la web
+
+El grafo no sabe qué LLM le va a tocar. Lo decide el usuario en un **desplegable de la cabecera**,
+y lo que ofrece ese desplegable depende del entorno:
+
+| `CLOUD` | Modelo «de casa» | Segunda opción | Quién lo paga |
+|---|---|---|---|
+| **`local`** (o sin definir) | `llama3.1` · Ollama, en tu portátil | `gemini-3.5-flash-lite` · Google AI | nada / capa gratuita |
+| **`azure`** | `gpt-4.1-mini` · Azure OpenAI | `gemini-3.5-flash-lite` · Google AI | créditos / capa gratuita |
+| **`aws`** | — *no hay* | `gemini-3.5-flash-lite` · Google AI | capa gratuita |
+
+El patrón es el mismo en los tres sitios: **el sitio pone el modelo por defecto y Gemini se
+suma**, nunca sustituye. Tener `GEMINI_API_KEY` no cambia con qué modelo responde el agente si
+nadie toca el desplegable; solo añade una opción.
+
+![El desplegable de modelos abierto en la web](capturas/web-selector-modelo.png)
+
+**Por qué hace falta `CLOUD` y no bastan las claves.** El `.env` es **el mismo** en los tres
+sitios. Si mañana se despliega en AWS reutilizándolo —que es justo lo que haría cualquiera—, las
+variables `AZURE_OPENAI_*` seguirían ahí y el desplegable ofrecería `gpt-4.1-mini` apuntando a un
+recurso que en esa cuenta no existe: un 500 en la primera pregunta. `CLOUD` corta eso en seco.
+
+Lo que hace cada valor:
+
+- **`local` y `azure` no fuerzan nada.** Son declarativas. Lo que enciende Azure OpenAI siguen
+  siendo sus dos variables, exactamente como antes. [`azure/desplegar.sh`](../azure/desplegar.sh)
+  pone `CLOUD=azure` en la Container App para dejarlo escrito, no para cambiar el comportamiento.
+- **`aws` es la única que quita.** Apaga `gpt-4.1-mini` **aunque las claves de Azure estén
+  puestas**, y tampoco ofrece Ollama, que no está dentro de la imagen. Queda Gemini y nada más.
+- **Un valor que no reconoce** (`CLOUD=Oracle`) se trata como `local`: una errata no abre puertas.
+
+Y como en AWS Gemini es el único modelo, `GEMINI_API_KEY` pasa a ser **obligatoria** allí:
+`config.NECESARIAS` la añade cuando `CLOUD=aws`, así que `faltan()` lo denuncia al arrancar en vez
+de dejar que reviente en la primera pregunta.
+
+**Quién construye la lista.** [`config.modelos()`](../agente/config.py) devuelve los modelos
+disponibles mirando `CLOUD` y los *flags* `AZURE_OPENAI` y `GEMINI`, y el **primero de la lista es
+siempre el de por defecto**. La página no los conoce de antemano: los pide a `GET /salud` y
+rellena el `<select>` con lo que le llegue. Por eso el mismo `index.html` vale en el portátil, en
+Azure y en AWS sin una sola línea condicional.
+
+**Cómo llega el modelo hasta el nodo.** `Estado` tiene un campo nuevo, `modelo`, **sin reducer**:
+a diferencia de `messages` (que acumula con `add_messages`), aquí gana el último valor escrito.
+`turno()` solo lo incluye en la entrada del grafo si de verdad se pidió uno —mandarlo vacío
+borraría el que ya tenía el hilo— y `nodo_responder` lo lee del estado:
+
+```python
+def nodo_responder(estado: Estado, llm=None) -> dict:
+    modelo = estado.get("modelo") or config.MODELO
+    ...
+    respuesta = (llm or llm_de(modelo)).invoke(mensajes)
+    return {"messages": [AIMessage(respuesta.text)]}
+```
+
+Tres detalles que importan y que no se ven en el diagrama:
+
+- **El grafo se compila una sola vez.** Antes `construir()` creaba el cliente del LLM al compilar
+  y lo dejaba encerrado en un *closure*; ahora no fija ninguno. Cambiar de modelo no reconstruye
+  el grafo ni reinicia el servidor. El LLM falso de los tests se sigue inyectando igual, y manda
+  sobre el del estado.
+- **Un cliente por modelo, cacheado.** `agente.llm_de()` guarda el cliente en un diccionario la
+  primera vez que alguien elige ese modelo. Crear uno en cada turno abriría una sesión HTTPS nueva
+  por mensaje.
+- **`respuesta.text`, no `respuesta.content`.** Gemini 3.x no devuelve una cadena: devuelve una
+  **lista de bloques** (`[{"type": "text", "text": "...", "extras": {...}}]`). Con `.content` la
+  burbuja del chat mostraba el JSON crudo y eso era lo que se guardaba en Neon. `.text` concatena
+  solo el texto y funciona igual en los tres modelos.
+
+**Por qué el modelo que elige el usuario se valida en el servidor.** `/api/chat` comprueba el
+nombre contra `config.modelos()` antes de usarlo y devuelve **400** si no está en la lista. Sin
+esa línea, cualquiera podría mandar un nombre arbitrario y hacer que Ollama se pusiera a
+descargarse un modelo desde el navegador de un visitante. `crear_llm()` repite la comprobación por
+su cuenta —lanza `ValueError`— para que quien la llame desde un script no se salte la regla.
+
+> **Lo que esto resuelve de verdad.** El plan B de [§5.8](#58-si-la-cuota-bloquea-el-despliegue)
+> —qué hacer si la cuota de Azure OpenAI no se concede— deja de ser un párrafo y pasa a ser un
+> desplegable: Gemini da un modelo en la nube, rápido y con capa gratuita, sin depender de los
+> créditos de Azure ni de que el portátil tenga Ollama arriba.
+
+### 2.6 El servidor MCP
 
 [`mcp/server.py`](../mcp/server.py) expone dos *tools* y un *resource*:
 
@@ -262,20 +360,24 @@ arrancarlo con esa variable.
 El logging es estructurado: una línea JSON por evento, siempre a **stderr**, porque en stdio
 stdout pertenece al protocolo JSON-RPC ([`logs.py`](../mcp/logs.py)).
 
-### 2.6 El mismo grafo en Azure
+### 2.7 El mismo grafo en Azure
 
 ![Arquitectura en Azure](arquitectura-azure.png)
 
 En producción cambian las cajas, no el código: `AZURE_OPENAI_ENDPOINT` junto con
-`AZURE_OPENAI_API_KEY` hacen que `config.crear_llm()` devuelva `AzureChatOpenAI` en lugar de
-`ChatOllama`, y `MCP_URL` pasa a `http://mcp-tienda` (ingress interno: el servidor MCP no es
+`AZURE_OPENAI_API_KEY` hacen que el modelo por defecto pase a ser `gpt-4.1-mini` en lugar de
+`llama3.1`, y `MCP_URL` pasa a `http://mcp-tienda` (ingress interno: el servidor MCP no es
 accesible desde internet). Neon y LangFuse son los mismos en local y en la nube.
+
+`GEMINI_API_KEY` viaja también a la Container App como secreto, así que **el desplegable de la web
+desplegada ofrece `gpt-4.1-mini` y `gemini-3.5-flash-lite`**, igual que en local ofrece `llama3.1`
+y Gemini. Es el mismo contenedor y la misma página: solo cambian las variables de entorno.
 
 > Los nombres de los recursos de Azure (`rg-tienda-final`, `chatbot-tienda`, `mcp-tienda`) son
 > anteriores al cambio de dominio. Se mantienen a propósito: renombrarlos obligaría a rehacer la
 > identidad federada de GitHub y los Secrets del repositorio, sin ganar nada funcional.
 
-### 2.7 Persistencia en Neon · qué tablas se crean
+### 2.8 Persistencia en Neon · qué tablas se crean
 
 Toda la persistencia vive en una sola base de datos de **Neon** (Postgres gestionado), en el
 esquema `public` (el código no cualifica esquemas ni toca `search_path`). Son **cinco tablas**,
@@ -313,7 +415,7 @@ También se puede pegar en el SQL Editor de la consola de Neon. Reproduce el DDL
 > reescribe** la tabla entera, así que es una recarga completa y no se debe guardar nada propio
 > en `gastos_fragmentos`.
 
-### 2.8 Cómo se recuerda cada hilo, paso a paso
+### 2.9 Cómo se recuerda cada hilo, paso a paso
 
 ![Cómo se almacena la memoria de cada hilo](memoria-hilos.png)
 
@@ -405,7 +507,7 @@ SELECT DISTINCT channel FROM checkpoint_blobs ORDER BY 1;   -- messages, ultimo_
 > distintas a propósito: acotar el *prompt* no implica perder la conversación, y lo que queda fuera
 > de la ventana sigue en Neon y se puede recuperar con `--historial`.
 
-### 2.9 Cambiar de dominio sin tocar el grafo
+### 2.10 Cambiar de dominio sin tocar el grafo
 
 El proyecto nació como asistente de una tienda online y se reorientó a mesa de gastos. El alcance
 del cambio es, en sí mismo, un resultado: mide hasta qué punto la arquitectura separa el dominio
@@ -446,7 +548,12 @@ Si no tienes el modelo descargado:
 ollama pull llama3.1
 ```
 
-### 3.1 Credenciales
+### 3.1 Clonar y credenciales
+
+```bash
+git clone https://github.com/jlmartinez1981/thepower-ai-engineer-final-project.git
+cd thepower-ai-engineer-final-project
+```
 
 Desde la raíz del repositorio:
 
@@ -468,6 +575,17 @@ LANGFUSE_HOST=https://cloud.langfuse.com
 `AZURE_OPENAI_ENDPOINT` **y** `AZURE_OPENAI_API_KEY` tienen valor; si falta cualquiera de los dos
 —vacío, solo espacios, o el placeholder de la plantilla, que viene sin clave— cae en Ollama.
 Puedes dejarlas tal cual vienen.
+
+**Una quinta variable, opcional pero recomendable:**
+
+```ini
+GEMINI_API_KEY=...
+```
+
+Con ella, el desplegable de la web añade `gemini-3.5-flash-lite` a la lista de modelos
+([§2.5](#25-tres-cerebros-un-grafo-elegir-el-modelo-desde-la-web)). Se saca gratis en
+<https://aistudio.google.com/apikey>. Sin ella no se rompe nada: el desplegable se queda con un
+solo modelo, el del entorno.
 
 > **Usa una base de datos propia.** En la consola de Neon crea una (por ejemplo
 > `neondb_final_project`) en lugar de la `neondb` por defecto, y apunta ahí la `DATABASE_URL`.
@@ -584,7 +702,7 @@ Crea la extensión `vector` y la tabla `gastos_fragmentos`, **la vacía con un `
 vuelve a insertar los fragmentos con su *embedding*
 (`paraphrase-multilingual-MiniLM-L12-v2`, 384 dimensiones). La primera ejecución descarga el
 modelo de embeddings (~450 MB). Es una recarga completa, no incremental, y solo ocurre cuando
-lanzas este comando: ver [§2.7](#27-persistencia-en-neon--qué-tablas-se-crean).
+lanzas este comando: ver [§2.8](#28-persistencia-en-neon--qué-tablas-se-crean).
 
 Cada fragmento es **una regla de la política** (cada línea que empieza por `- `), con el tema del
 documento delante. Trocear por línea en vez de por tamaño fijo fue una decisión medida: con
@@ -641,16 +759,32 @@ las tablas `checkpoints*` la primera vez.
 
 ![Arranque de la web con uvicorn](capturas/web-arranque.png)
 
-Abre **http://localhost:8080**. La cabecera indica con qué modelo está hablando: `llama3.1`, es
-decir Ollama en local, porque el `.env` no tiene clave de Azure.
+Abre **http://localhost:8080**. En la cabecera, a la izquierda de «Nueva conversación», hay un
+**desplegable con los modelos disponibles**. En local, sin claves de Azure, muestra:
+
+- `llama3.1 · Ollama (local)` — el marcado por defecto, el del entorno
+- `gemini-3.5-flash-lite · Google AI (nube)` — solo si el `.env` tiene `GEMINI_API_KEY`
+
+La elección se guarda en `localStorage`, así que sobrevive a recargar la página, y viaja en cada
+mensaje. Debajo de cada respuesta, junto al chip de la ruta, aparece el modelo **que de verdad
+contestó**: se puede cambiar de uno a otro a mitad de conversación y verlo en el historial
+([§4.10](#410-dos-modelos-en-el-mismo-hilo--evidencia-9)).
+
+![La nota de gastos resuelta por Gemini, con los dos chips](capturas/web-gemini-respuesta.png)
+
+En esa captura se lee el recorrido entero de un mensaje: el chip **`gasto · tool consultar_gasto
+(MCP)`** dice qué ruta eligió el router, el chip **`gemini-3.5-flash-lite`** qué modelo redactó,
+y **3,3 s** cuánto tardó —contra los ~30 s que tarda `llama3.1` en el portátil para la misma
+pregunta—. El panel desplegado enseña el JSON que devolvió la *tool*, que es exactamente lo que el
+modelo tenía permitido usar, y debajo el enlace a la traza en LangFuse.
 
 Endpoints:
 
 | Ruta | Qué hace |
 |---|---|
 | `GET /` | La página del chat |
-| `POST /api/chat` | `{"hilo": "...", "mensaje": "..."}` → respuesta + ruta + datos + URL de la traza |
-| `GET /salud` | Health check (es lo que mira Azure) |
+| `POST /api/chat` | `{"hilo", "mensaje", "modelo"}` → respuesta + ruta + datos + modelo + URL de la traza. `modelo` es opcional; si no está, usa el del entorno |
+| `GET /salud` | Health check (es lo que mira Azure) **y la lista de modelos** que rellena el desplegable |
 
 ### 3.6 El agente por terminal
 
@@ -662,7 +796,11 @@ cd agente
 .venv/bin/python agente.py --hilo ana "Hola, soy Ana"      # un mensaje suelto
 .venv/bin/python agente.py --hilo ana                      # chat interactivo (escribe "salir")
 .venv/bin/python agente.py --hilo ana --historial          # qué recuerda ese hilo
+
+.venv/bin/python agente.py --hilo ana --modelo gemini-3.5-flash-lite "Hola"   # elegir el LLM
 ```
+
+`--modelo` es el equivalente por consola del desplegable de la web: sin él se usa el del entorno.
 
 ### 3.7 Prueba de extremo a extremo
 
@@ -683,7 +821,7 @@ No necesitan red, ni LLM, ni base de datos: usan un LLM falso, memoria en RAM y 
 sobre las llamadas HTTP. Son los mismos que ejecuta la CI.
 
 ```bash
-# 20 tests del agente
+# 34 tests del agente
 cd agente
 .venv/bin/ruff check . && .venv/bin/ruff format --check . && .venv/bin/python -m pytest -v
 
@@ -710,8 +848,9 @@ antes de arrancar nada**: así se documenta el antes y el después.
 | 6 | Líneas `tool_ok` en JSON en la consola del MCP | Herramientas en un proceso aparte, con logging estructurado | S15 |
 | 7 | El árbol de la traza en LangFuse | Observabilidad de cada nodo, con tiempos | S6 |
 | 8 | Ante algo ajeno a la política, dice que no lo sabe | El diseño anti-alucinación del *system prompt* | S14 |
-| 9 | 28 tests y `ruff` en verde | Calidad automatizada sin LLM, sin BD y sin red | S18 |
-| 10 | `/salud` de las dos piezas | Health checks listos para la nube | S16 |
+| 9 | Gemini y llama3.1 se turnan en el mismo hilo sin perder la memoria | El modelo es un parámetro del turno, no del grafo | S5, S20 |
+| 10 | 42 tests y `ruff` en verde | Calidad automatizada sin LLM, sin BD y sin red | S18 |
+| 11 | `/salud` de las dos piezas | Health checks listos para la nube | S16 |
 
 ### 4.1 Estado inicial (antes de arrancar)
 
@@ -755,7 +894,7 @@ Recién arrancada la web, y antes de enviar ningún mensaje, el recuento es este
 
 Las tablas existen pero **la memoria está vacía**: no se llena hasta el primer mensaje. Es el
 matiz más fácil de malinterpretar, así que conviene capturarlo antes de empezar a conversar. Ver
-[§2.7](#27-persistencia-en-neon--qué-tablas-se-crean).
+[§2.8](#28-persistencia-en-neon--qué-tablas-se-crean).
 
 Se crean además los tres índices por `thread_id`:
 
@@ -776,7 +915,7 @@ Esta captura vale por dos, y conviene señalar las dos mitades por separado:
   caminos distintos: una al indexar, las otras cuatro al arrancar.
 - **La rejilla de la derecha** es el contenido de `checkpoints`: fila tras fila, **todas con el
   mismo `thread_id`** (`prueba-rutas`) y un `checkpoint_id` distinto. Es exactamente lo que
-  explica [§2.8](#28-cómo-se-recuerda-cada-hilo-paso-a-paso): una conversación no es una fila, son
+  explica [§2.9](#29-cómo-se-recuerda-cada-hilo-paso-a-paso): una conversación no es una fila, son
   muchas, una por paso del grafo, encadenadas y agrupadas por el hilo.
 
 ### 4.3 Ingesta del RAG · evidencia 2
@@ -959,7 +1098,7 @@ Es la mejor captura del documento para abrir la defensa, por tres motivos:
 2. «¿Y eso en dólares?»
 
 El segundo mensaje no contiene el importe: sale de `ultimo_gasto`, recuperado de Neon. El
-mecanismo completo está explicado en la [sección 2.8](#28-cómo-se-recuerda-cada-hilo-paso-a-paso).
+mecanismo completo está explicado en la [sección 2.9](#29-cómo-se-recuerda-cada-hilo-paso-a-paso).
 
 La prueba hay que enseñarla con **las dos trazas consecutivas del mismo hilo**, no solo con la
 segunda. Por separado no demuestran nada; juntas, sí.
@@ -1250,26 +1389,96 @@ creerse nada:
 > justifica—, pero esta captura añade lo único que el JSON no puede enseñar: que el contenido
 > recuperado llegó de verdad hasta el LLM.
 
-### 4.10 Calidad y CI · evidencia 9
+### 4.10 Dos modelos en el mismo hilo · evidencia 9
+
+La comprobación que demuestra el desplegable de [§2.5](#25-tres-cerebros-un-grafo-elegir-el-modelo-desde-la-web)
+no es «funciona Gemini»: es que **los dos modelos comparten la misma memoria**. En la web, en una
+sola conversación: elige `gemini-3.5-flash-lite`, pregunta por la nota de gastos, cambia el
+desplegable a `llama3.1` y pregunta por el nombre.
+
+El desplegable con las dos opciones que ofrece el portátil, y el resultado de elegir Gemini:
+
+| | |
+|---|---|
+| ![Desplegable de modelos](capturas/web-selector-modelo.png) | ![Respuesta de Gemini](capturas/web-gemini-respuesta.png) |
+
+La cabecera además confirma a qué servidor MCP está hablando (`Conectado · MCP en
+http://localhost:8000`), que es el otro dato que cambia al desplegar.
+
+Lo mismo por consola, que es lo que deja evidencia copiable:
+
+```bash
+H=prueba-modelos
+curl -s -X POST http://localhost:8080/api/chat -H 'Content-Type: application/json' \
+  -d "{\"hilo\":\"$H\",\"mensaje\":\"Hola, soy Ana. ¿Cómo va mi nota de gastos 1234?\",\"modelo\":\"gemini-3.5-flash-lite\"}"
+
+curl -s -X POST http://localhost:8080/api/chat -H 'Content-Type: application/json' \
+  -d "{\"hilo\":\"$H\",\"mensaje\":\"¿Cómo me llamo y cuánto era esa nota?\",\"modelo\":\"llama3.1\"}"
+```
+
+Salida real de esa tanda:
+
+| Turno | Modelo | Ruta | Segundos | Respuesta |
+|---|---|---|---:|---|
+| 1 | `gemini-3.5-flash-lite` | `gasto` | 19,4 | «¡Hola Ana! Tu nota de gastos 1234 ya ha sido aprobada por Marta Ruiz por un importe de 342,50 €, y el pago está programado para el día 30 de este mes [tool consultar_gasto].» |
+| 2 | `llama3.1` | `charla` | 31,1 | «Eres Ana y tu nota de gastos 1234 era por un importe de 342,50 € [tool consultar\_gasto].» |
+
+**El segundo turno lo responde Ollama y sabe lo que contestó Gemini.** La memoria está en el
+checkpointer de Neon, no en el cliente del modelo: cambiar de proveedor a mitad de conversación no
+pierde nada. Es el argumento de [§2.9](#29-cómo-se-recuerda-cada-hilo-paso-a-paso) llevado al
+extremo.
+
+Dos cosas más que mirar en la misma tanda:
+
+- **Gemini respeta el contrato anti-alucinación igual que los otros dos.** Con «¿Puedo llevarme a
+  mi perro de viaje?» (la pregunta de [§4.9](#49-lo-que-el-agente-no-sabe--evidencia-8), que
+  **sí** pasa el umbral de 0,72) contesta: *«Lo que me preguntas no aparece en la política actual,
+  así que no lo sé. ¿Quieres que escale tu consulta a Administración?»*. La garantía está en el
+  *system prompt*, no en el modelo.
+- **El tiempo es el que delata dónde corre cada uno.** En caliente, Gemini responde en **2-3 s**
+  contra los **30 s** de llama3.1 en el portátil. Es la misma diferencia que se ve al pasar a
+  Azure ([§5.5](#55-comprobar-que-funciona)), pero sin gastar créditos.
+
+Y la validación del servidor, que es la parte de seguridad:
+
+```bash
+curl -s -X POST http://localhost:8080/api/chat -H 'Content-Type: application/json' \
+  -d '{"hilo":"x","mensaje":"hola","modelo":"gpt-4o"}'
+# {"detail":"Ese modelo no esta disponible en este entorno"}   (HTTP 400)
+```
+
+### 4.11 Calidad y CI · evidencia 10
 
 ```bash
 cd agente && .venv/bin/ruff check . && .venv/bin/ruff format --check . && .venv/bin/python -m pytest -v
 cd ../mcp  && .venv/bin/ruff check . && .venv/bin/ruff format --check . && .venv/bin/python -m pytest -v
 ```
 
-**20 + 8 = 28 tests** en verde sin LLM, sin base de datos y sin red.
+**34 + 8 = 42 tests** en verde sin LLM, sin base de datos y sin red.
 
-### 4.11 Health checks · evidencia 10
+### 4.12 Health checks · evidencia 11
 
 ```bash
 curl http://localhost:8000/salud    # MCP
 curl http://localhost:8080/salud    # chatbot: confirma modelo y MCP_URL en uso
 ```
 
-El segundo devuelve `{"estado":"ok","modelo":"llama3.1","mcp":"http://localhost:8000"}`: la misma
-imagen cambia de cerebro solo con el entorno.
+El segundo devuelve el modelo por defecto, el `MCP_URL` en uso y **la lista que rellena el
+desplegable**:
 
-### 4.12 Atajo: evidencia en crudo
+```json
+{"estado":"ok","cloud":"local","modelo":"llama3.1","mcp":"http://localhost:8000",
+ "modelos":[{"id":"llama3.1","proveedor":"Ollama","donde":"local"},
+            {"id":"gemini-3.5-flash-lite","proveedor":"Google AI","donde":"nube"}]}
+```
+
+`cloud` es el dato que, en un despliegue, dice **de un vistazo dónde se cree el contenedor que
+está**: si una app desplegada en AWS responde `"cloud":"local"`, es que la variable no llegó y el
+desplegable estará ofreciendo modelos que allí no existen.
+
+La misma imagen cambia de cerebro solo con el entorno, y la página se entera preguntando.
+
+### 4.13 Atajo: evidencia en crudo
 
 Para pegar una salida al documento en vez de una captura:
 
@@ -1284,7 +1493,236 @@ Devuelve en un solo JSON la `respuesta`, la `ruta` elegida, los `datos` usados c
 
 ---
 
-## 5. Variables de entorno
+## 5. Despliegue en Azure, paso a paso
+
+Esta sección cubre el camino completo desde **no tener cuenta** hasta tener el chatbot servido por
+HTTPS. La arquitectura resultante está explicada en
+[§2.7](#27-el-mismo-grafo-en-azure); aquí se trata de ejecutarla.
+
+> **Léete antes [§5.2](#52-el-obstáculo-real-la-cuota-de-azure-openai).** Hay un requisito que
+> puede bloquear todo el despliegue y que conviene comprobar **antes** de invertir tiempo.
+
+### 5.1 Crear la cuenta gratuita
+
+La cuenta gratuita de Azure incluye, según las condiciones publicadas por Microsoft:
+
+| | |
+|---|---|
+| **Crédito** | 200 USD para gastar en servicios de Azure |
+| **Plazo** | **30 días** desde el alta |
+| **Servicios gratis** | Un conjunto siempre gratuito, más otro gratis durante 12 meses para clientes nuevos |
+| **Límite** | Una sola cuenta con crédito por cliente nuevo |
+
+Para darte de alta en <https://azure.microsoft.com/free> hacen falta tres cosas:
+
+1. Una **cuenta Microsoft o de GitHub**.
+2. Un **número de teléfono**, para el SMS de verificación.
+3. Una **tarjeta de crédito o débito no prepago**. Se usa solo para verificar identidad: Azure
+   hace una **retención de 1 USD** que se libera después. Mientras estés en la cuenta gratuita no
+   se cobra nada: al agotarse el crédito o cumplirse los 30 días, los servicios se detienen salvo
+   que pases tú mismo a *Pago por uso*.
+
+El campo **País/Región** debe coincidir con la dirección de facturación de la tarjeta y **no se
+puede cambiar después**.
+
+> **El reloj de los 30 días empieza al crear la cuenta, no al desplegar.** Crea la cuenta cuando
+> vayas a trabajar con ella, no semanas antes, o llegarás a la defensa con el crédito caducado.
+> Anota la fecha de alta: es la fecha límite real del proyecto.
+
+Al terminar el alta tendrás una suscripción llamada **Azure subscription 1** (oferta *Free Trial*).
+Ese nombre de oferta es justo lo que importa en el apartado siguiente.
+
+### 5.2 El obstáculo real: la cuota de Azure OpenAI
+
+Este proyecto necesita desplegar el modelo **`gpt-4.1-mini`** en modo `GlobalStandard`
+([`desplegar.sh`](../azure/desplegar.sh), paso 3). Y aquí está el problema que hay que conocer de
+antemano:
+
+> **En una suscripción de tipo *Free Trial*, la cuota de los modelos de Azure OpenAI suele ser de
+> 0 tokens por minuto.** No es un error de configuración ni algo que se arregle con permisos: la
+> tabla de cuotas de Microsoft marca estos modelos como no disponibles para esa oferta.
+
+Dicho claro: **la cuenta gratuita permite crear el recurso de Azure OpenAI, pero puede no dejarte
+desplegar el modelo dentro**. Si eso ocurre, `desplegar.sh` fallará en el paso 3.
+
+**Compruébalo antes de nada**, en cuanto tengas la CLI instalada ([§5.3](#53-instalar-la-azure-cli)):
+
+```bash
+# 1. ¿Qué tipo de suscripción tengo?
+az account show --query "{nombre:name, oferta:subscriptionPolicies.quotaId}" -o table
+#    MSDN_2014-09-01 / FreeTrial_2014-09-01  -> cuota probablemente a 0
+#    PayAsYouGo_2014-09-01                   -> cuota normal
+
+# 2. ¿Cuánta cuota tengo del modelo que necesito, en la región del script?
+az cognitiveservices usage list -l swedencentral \
+  --query "[?contains(name.value,'GlobalStandard') && contains(name.value,'gpt-4.1')].{modelo:name.value, usado:currentValue, limite:limit}" -o table
+```
+
+Si la columna `limite` sale **0**, tienes tres salidas, en orden de preferencia:
+
+| Opción | Qué implica |
+|---|---|
+| **Pasar a Pago por uso** | La conversión es gratuita y **conserva el crédito de 200 USD**; lo que quita es el límite de gasto, así que a partir de ahí sí puedes incurrir en coste real. Tarda un rato en propagarse (a veces horas) antes de que aparezca la cuota |
+| **Pedir cuota** | Formulario oficial de Azure OpenAI. Puede denegarse si la oferta de la suscripción no es elegible |
+| **Documentar el bloqueo** | Desplegar todo lo demás y dejar el modelo en local. Ver [§5.8](#58-si-la-cuota-bloquea-el-despliegue) |
+
+> **Esto no es un fallo del proyecto, y conviene decirlo así en la defensa.** Es una restricción
+> comercial de la capa gratuita de un proveedor. De hecho ilustra por qué el diseño mantiene el
+> LLM detrás de `config.crear_llm()`: el único componente que depende de una cuota ajena está
+> aislado en una función de ocho líneas.
+
+### 5.3 Instalar la Azure CLI
+
+El despliegue es todo `az`. Hay dos caminos:
+
+**a) Instalarla en tu máquina (recomendado).** El repositorio y el `.env` ya están aquí, así que
+los scripts funcionan sin copiar nada:
+
+```bash
+curl -sL https://aka.ms/InstallAzureCLIDeb | sudo bash   # Debian/Ubuntu/WSL
+az version
+az login                 # abre el navegador; en WSL, copia la URL que imprime
+az account show -o table # confirma suscripción y tenant
+```
+
+**b) Azure Cloud Shell**, desde el icono `>_` del portal. No hay que instalar nada y `az` viene
+listo, pero tendrías que clonar el repositorio allí **y volver a crear el `.env`**, porque no se
+sube nunca. Útil si no puedes instalar software; incómodo para este proyecto.
+
+> Si `az login` se queda colgado en WSL, usa `az login --use-device-code`: imprime un código que
+> pegas en <https://microsoft.com/devicelogin> desde cualquier navegador.
+
+### 5.4 Desplegar: un solo comando
+
+Desde la **raíz del repositorio**, con el `.env` relleno:
+
+```bash
+bash azure/desplegar.sh
+```
+
+El script es idempotente —se puede relanzar— y hace ocho pasos:
+
+| Paso | Qué crea | Notas |
+|---|---|---|
+| 1 | Extensión `containerapp` y registro de proveedores | Solo la primera vez; tarda |
+| 2 | Grupo de recursos `rg-tienda-final` | Región `swedencentral` |
+| 3 | **Azure OpenAI** + despliegue de `gpt-4.1-mini` | Tope de **50.000 tokens/min**: límite de gasto natural. **Es el paso que puede fallar** |
+| 4 | **Registro de imágenes** (ACR Basic) y *build en la nube* | **No necesitas Docker**. La imagen del agente tarda varios minutos: lleva torch |
+| 5 | Entorno de Container Apps | La «red» compartida por las dos apps |
+| 6 | `mcp-tienda`, ingress **interno** | Desde internet no existe; el chatbot la llama por `http://mcp-tienda` |
+| 7 | `chatbot-tienda`, ingress **externo** | HTTPS público. Las claves van como **secretos de la app**, nunca en la imagen |
+| 8 | Imprime la URL | — |
+
+Tres detalles que conviene saber antes de lanzarlo:
+
+- **Las dos apps escalan a cero** (`--min-replicas 0`). Sin visitas no hay contenedor encendido y
+  no se consume nada; a cambio, la primera visita tarda **cerca de un minuto** en despertarlas.
+- **Los nombres son estables por cuenta**: el script calcula un sufijo a partir del id de
+  suscripción, así que relanzarlo reutiliza los recursos en vez de duplicarlos.
+- **Neon y LangFuse no cambian**. Son los mismos servicios que en local: el despliegue solo mueve
+  el cómputo, no los datos.
+
+### 5.5 Comprobar que funciona
+
+```bash
+URL="https://$(az containerapp show -n chatbot-tienda -g rg-tienda-final \
+     --query properties.configuration.ingress.fqdn -o tsv)"
+curl "$URL/salud"
+```
+
+La respuesta es la evidencia más limpia del cambio de entorno, porque el **mismo endpoint** que
+en local devuelve ahora otra cosa:
+
+| | En local | En Azure |
+|---|---|---|
+| `cloud` | `local` | `azure` |
+| `modelo` | `llama3.1` | `gpt-4.1-mini` |
+| `mcp` | `http://localhost:8000` | `http://mcp-tienda` |
+| `modelos` | `llama3.1` + `gemini-3.5-flash-lite` | `gpt-4.1-mini` + `gemini-3.5-flash-lite` |
+
+**La misma imagen, distinto cerebro, y ni una línea de código diferente**: lo único que cambió son
+las variables de entorno de la Container App. Es el argumento central de
+[§2.7](#27-el-mismo-grafo-en-azure), y ahora se demuestra con un `curl`.
+
+Después, repite en la web pública la batería de [§4](#4-batería-de-comprobaciones--evidencias-para-la-memoria).
+Dos cosas que mirar con atención:
+
+- **Los tiempos se desploman.** Con `gpt-4.1-mini` el nodo `responder` pasa de decenas de segundos
+  a unos pocos. Compara la misma pregunta en las trazas de LangFuse: es el mismo árbol, con otra
+  escala de tiempo.
+- **La memoria sobrevive al cambio de máquina.** Si usas el mismo `thread_id` que en local, la
+  conversación continúa: el estado estaba en Neon, no en el portátil. Es la prueba más vistosa de
+  toda la sección.
+
+### 5.6 Despliegue continuo con GitHub Actions
+
+Una sola vez, después de `desplegar.sh`:
+
+```bash
+REPO=jlmartinez1981/thepower-ai-engineer-final-project bash azure/conectar_github.sh
+```
+
+Imprime tres valores que hay que guardar como **Secrets** del repositorio (*Settings → Secrets and
+variables → Actions*): `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` y `AZURE_SUBSCRIPTION_ID`.
+
+A partir de ahí: **push → CI verde → `cd.yml` construye las imágenes con la etiqueta del commit →
+actualiza las dos apps → comprueba `/salud`**. Si la CI sale roja, la CD ni se ejecuta.
+
+Lo que merece explicarse en la defensa es **por qué no hay ninguna contraseña de Azure en
+GitHub**. El script configura **OIDC**: crea una identidad y le dice a Azure «fíate de los tokens
+que GitHub firme para la rama `main` de *este* repositorio». Dos consecuencias:
+
+- Los tres valores **no son credenciales**: sin la relación de confianza no sirven de nada.
+- La identidad recibe el rol *Contributor* **solo sobre `rg-tienda-final`**, no sobre la cuenta.
+
+### 5.7 Costes y apagado
+
+| Recurso | Coste |
+|---|---|
+| Container Apps (escalan a cero) | Céntimos por hora de uso real |
+| Azure OpenAI `gpt-4.1-mini` | Céntimos por cientos de preguntas |
+| **Registro de imágenes (ACR Basic)** | **El único coste fijo**: unos pocos euros al mes, se pague o no se use |
+
+Por eso el apagado no es opcional cuando termine la evaluación:
+
+```bash
+bash azure/apagar.sh
+```
+
+Borra el grupo de recursos entero y **comprueba que no queda nada**: cuenta las Container Apps,
+los registros y los recursos de Azure OpenAI que siguen vivos en la cuenta. El entorno de
+Container Apps tarda 20-30 minutos en desaparecer; el script espera e informa del progreso.
+
+Neon y LangFuse siguen en sus capas gratuitas: no hay que tocarlos.
+
+### 5.8 Si la cuota bloquea el despliegue
+
+Si `desplegar.sh` falla en el paso 3 y no puedes o no quieres pasar a Pago por uso, **el proyecto
+sigue siendo defendible**. Lo que hay que hacer es documentarlo, no disimularlo:
+
+1. **Captura el error y la salida de los dos comandos de [§5.2](#52-el-obstáculo-real-la-cuota-de-azure-openai)**.
+   Una cuota a 0 con el tipo de oferta al lado es una evidencia tan válida como un despliegue
+   correcto: demuestra que sabes dónde está el límite y por qué.
+2. **Despliega el resto.** El servidor MCP, el registro, el entorno y las dos Container Apps se
+   crean igual; lo único que no arranca es el modelo. Eso ya prueba la contenerización, el ingress
+   interno y la CI/CD.
+3. **Despliega con Gemini en vez de Azure OpenAI.** Es la salida limpia, y no requiere cambiar
+   nada: `desplegar.sh` manda `GEMINI_API_KEY` a la Container App como secreto, así que la web
+   pública arranca con `gemini-3.5-flash-lite` en el desplegable
+   ([§2.5](#25-tres-cerebros-un-grafo-elegir-el-modelo-desde-la-web)). Se pierde `gpt-4.1-mini`,
+   pero **el despliegue sigue siendo un despliegue completo en la nube**, con su modelo en la nube,
+   su ingress interno y su CI/CD. El desplegable se queda con una sola opción en lugar de dos.
+4. **O enseña la demo en local.** Con Ollama todo funciona, y la memoria y las trazas van contra
+   los mismos Neon y LangFuse que usaría la versión en la nube.
+
+El argumento que cierra la sección: **la dependencia del proveedor está acotada a una función**.
+Cambiar de LLM es `config.crear_llm()` y una variable de entorno; ni el grafo, ni el router, ni el
+RAG, ni el MCP se enteran. Y desde que el modelo se elige en la web, ni siquiera hace falta
+redesplegar para demostrarlo.
+
+---
+
+## 6. Variables de entorno
 
 | Variable | Obligatoria | Para qué |
 |---|---|---|
@@ -1298,6 +1736,9 @@ Devuelve en un solo JSON la `respuesta`, la `ruta` elegida, los `datos` usados c
 | `AZURE_OPENAI_API_KEY` | Si hay endpoint | Clave del recurso. **Sin ella no se usa Azure**, aunque haya endpoint |
 | `AZURE_OPENAI_DEPLOYMENT` | No | Por defecto `gpt-4.1-mini` |
 | `OPENAI_API_VERSION` | Si hay endpoint | `2024-10-21` |
+| `CLOUD` | No | `local` (por defecto) · `azure` · `aws`. Dice **dónde se está ejecutando** y, con ello, qué modelos ofrece el desplegable. Solo `aws` quita opciones: apaga `gpt-4.1-mini` aunque sus claves estén puestas. Un valor desconocido se trata como `local` |
+| `GEMINI_API_KEY` | **Sí con `CLOUD=aws`** | **Añade** `gemini-3.5-flash-lite` al desplegable, en los tres sitios. Nunca sustituye al modelo de casa. En AWS es el único modelo, así que allí `faltan()` la exige |
+| `GEMINI_MODEL` | No | Por defecto `gemini-3.5-flash-lite` |
 | `MCP_TRANSPORT` | Solo en el MCP | `http` para que el agente pueda hablarle |
 
 Ninguna clave está escrita en el código: todo sale del entorno (`.env` en local, GitHub Secrets en
@@ -1305,7 +1746,7 @@ la CI, secretos de la Container App en Azure). `ruff` lo vigila con las reglas `
 
 ---
 
-## 6. Estructura del repositorio
+## 7. Estructura del repositorio
 
 El mapa de ficheros. Qué contiene cada módulo y por qué está separado así se explica en
 [§2.2](#22-los-paquetes-y-qué-contiene-cada-uno).
@@ -1323,7 +1764,7 @@ proyecto-final/
 │   ├── docs/                 4 ficheros = 23 reglas de la política de gastos
 │   ├── scripts/              smoke test de los secretos
 │   │   └── bbdd/             neon_esquema.sql: el DDL completo, sin pasar por Python
-│   ├── tests/                20 tests sin LLM, sin BD y sin red
+│   ├── tests/                34 tests sin LLM, sin BD y sin red
 │   └── Dockerfile
 ├── mcp/                      el servidor de herramientas
 │   ├── server.py             2 tools + 1 resource + /salud
@@ -1342,7 +1783,7 @@ proyecto-final/
 
 ---
 
-## 7. Problemas frecuentes
+## 8. Problemas frecuentes
 
 | Síntoma | Causa | Solución |
 |---|---|---|
@@ -1359,7 +1800,7 @@ proyecto-final/
 
 ---
 
-## 8. Sobre los diagramas
+## 9. Sobre los diagramas
 
 - `arquitectura-local.png` — generado por código con
   [`arquitectura-local.py`](arquitectura-local.py): `python3 arquitectura-local.py`.

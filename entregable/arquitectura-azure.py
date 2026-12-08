@@ -67,8 +67,8 @@ caja(8.56, 5.70, 2.05, 1.00, "Router", ["reglas en código"], color=AZUL, ts=13,
 caja(3.48, 4.55, 3.35, 1.00, "RAG + embeddings", ["MiniLM dentro de la imagen"], color=CIAN, ts=12.5, ss=8.9, sesion="S10")
 caja(7.07, 4.55, 3.54, 1.00, "Nodos gasto · precio", ["cliente MCP por HTTP"], color=VERDE, ts=12.5, ss=8.9, sesion="S15")
 
-caja(3.25, 2.60, 3.55, 1.35, "Azure OpenAI", ["gpt-4.1-mini: redacta", "la respuesta final"],
-     color=MORADO, ts=13.5, sesion="S20")
+caja(3.25, 2.60, 3.55, 1.35, "El LLM", ["gpt-4.1-mini (Azure OpenAI)", "o gemini-3.5-flash-lite"],
+     color=MORADO, ts=13.5, ss=8.8, sesion="S20")
 caja(7.07, 2.60, 3.78, 1.35, "mcp-tienda", ["Container App INTERNA", "consultar_gasto · convertir_precio"],
      color=VERDE, ts=13.5, ss=8.8, sesion="S15")
 
@@ -95,7 +95,7 @@ etiq(9.62, 4.26, "http://mcp-tienda", VERDE)
 
 ax.plot([0.35, 15.65], [2.05, 2.05], color="#24324f", linewidth=1.2, zorder=0)
 
-caja(0.35, 0.42, 3.50, 1.30, "GitHub · CI", ["ruff + pytest (28)", "+ smoke de secretos"],
+caja(0.35, 0.42, 3.50, 1.30, "GitHub · CI", ["ruff + pytest (42)", "+ smoke de secretos"],
      color=NARANJA, ts=13.2, sesion="S18")
 caja(4.20, 0.42, 3.50, 1.30, "GitHub · CD", ["si la CI sale verde,", "construye y despliega"],
      color=NARANJA, ts=13.2, sesion="S20")
