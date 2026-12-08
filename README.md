@@ -66,9 +66,16 @@ proyecto-final/
 │   ├── desplegar.sh       crea TODO en Azure con un comando
 │   ├── conectar_github.sh da permiso a GitHub Actions para desplegar (sin contraseñas)
 │   └── apagar.sh          lo borra TODO
+├── aws/                   el segundo destino: ECR → ECS/Fargate, solo con Gemini
+│   ├── acceso.sh          entra y comprueba que es el proyecto correcto
+│   ├── desplegar.sh       construye, sube y arranca la tarea
+│   ├── conectar_github.sh da permiso a GitHub Actions por OIDC (sin claves)
+│   ├── apagar.sh          0 tareas (Fargate no escala a cero solo)
+│   └── limpiar.sh         lo borra TODO, pieza por pieza
 ├── .github/workflows/
 │   ├── ci.yml             en cada push: ruff + pytest de las dos piezas + secretos
-│   └── cd.yml             si la CI sale verde: construye y despliega en Azure
+│   ├── cd.yml             si la CI sale verde: construye y despliega en Azure
+│   └── cd-aws.yml         lo mismo, pero a ECR + ECS/Fargate
 ├── entregable/            la documentación del proyecto y sus diagramas
 └── .env.example           la plantilla de tus claves
 ```
@@ -178,6 +185,21 @@ Desde ahí: **push → CI verde → `cd.yml` construye las imágenes con la etiq
 
 ¿Por qué no hay contraseña de Azure en GitHub? Por **OIDC**: Azure confía en los tokens que GitHub firma para la rama `main` de *este* repositorio. Además, la identidad solo puede tocar el grupo `rg-tienda-final`.
 
+## Paso 5 bis · O desplegarlo en AWS
+
+Segundo destino, por si los créditos de Azure caducan o la cuota de Azure OpenAI no llega. Allí el modelo es **solo Gemini** (`CLOUD=aws`), los dos contenedores van en **una sola tarea de Fargate** (el chatbot llama al MCP por `localhost:8001`) y no hay balanceador: IP pública abierta solo a tu IP.
+
+```bash
+bash aws/acceso.sh        # login + comprueba perfil, identidad y permisos
+bash aws/desplegar.sh     # ECR → build → push → Secrets Manager → ECS/Fargate
+bash aws/apagar.sh        # 0 tareas: Fargate NO escala a cero solo
+bash aws/limpiar.sh       # lo borra todo
+```
+
+Y la CD, una sola vez: `REPO=jlmartinez1981/thepower-ai-engineer-final-project bash aws/conectar_github.sh`. Crea el proveedor OIDC, un rol que solo confía en la rama `main` de este repositorio, y la política mínima; imprime el Secret `AWS_ROLE_ARN` y las Variables `AWS_REGION` y `AWS_NOMBRE`. Sin ninguna `AWS_SECRET_ACCESS_KEY` en GitHub.
+
+Detalles y diferencias con Azure en [§6 del entregable](entregable/jlmartinez_entrega_proyecto_final.md#6-despliegue-en-aws-paso-a-paso).
+
 ## Paso 5 · Apagarlo
 
 ```bash
@@ -207,4 +229,4 @@ Borra el grupo de recursos entero y comprueba que no queda nada. El entorno de C
 | La CD falla en «Entrar en Azure» | Faltan los 3 Secrets de Azure o el repo no coincide con el de `conectar_github.sh` |
 | La CI sale roja en `secretos` | Faltan los Secrets de LangFuse o la variable `LANGFUSE_HOST` |
 
-Más casos, con su diagnóstico, en [`entregable/jlmartinez_entrega_proyecto_final.md`](entregable/jlmartinez_entrega_proyecto_final.md#7-problemas-frecuentes).
+Más casos, con su diagnóstico, en [`entregable/jlmartinez_entrega_proyecto_final.md`](entregable/jlmartinez_entrega_proyecto_final.md#9-problemas-frecuentes).

@@ -1,0 +1,114 @@
+# CD a AWS: cuando la CI de main termina EN VERDE, se construyen las imagenes, se suben a ECR y
+# el servicio de Fargate pasa a usarlas. Es el gemelo de cd.yml, con tres diferencias de fondo:
+#
+#   1. La imagen se construye AQUI, en el runner. ECR no tiene build en la nube (eso era `az acr
+#      build`), asi que el runner hace docker build y docker push.
+#   2. En ECS no se "actualiza la app con otra imagen": hay que registrar una REVISION NUEVA de la
+#      definicion de tarea con las etiquetas nuevas, y apuntar el servicio a esa revision.
+#   3. La comprobacion final NO es un curl. La tarea solo deja entrar a la IP del alumno, asi que
+#      un runner de GitHub nunca podria llamarla. Quien comprueba /salud es el propio contenedor,
+#      con el healthCheck que define aws/desplegar.sh; aqui se espera a que ECS lo de por sano.
+#
+# Requisitos (una sola vez): aws/desplegar.sh (crea la infraestructura) y aws/conectar_github.sh
+# (da permiso con OIDC). Secret: AWS_ROLE_ARN. Variables: AWS_REGION, AWS_NOMBRE.
+name: CD AWS
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch: # boton "Run workflow" para relanzarlo a mano
+
+permissions:
+  id-token: write # para pedirle a GitHub el token OIDC que AWS acepta
+  contents: read
+
+jobs:
+  desplegar:
+    # solo si la CI salio verde (o si lo lanzas a mano) y nunca desde un pull request
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    env:
+      NOMBRE: ${{ vars.AWS_NOMBRE }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }} # exactamente el commit que paso la CI
+
+      - name: Entrar en AWS (OIDC, sin claves)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Entrar en el registro de imagenes
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Construir y subir las dos imagenes (etiqueta = commit)
+        env:
+          REGISTRO: ${{ steps.ecr.outputs.registry }}
+        run: |
+          TAG=$(git rev-parse --short HEAD)
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          echo "REGISTRO=$REGISTRO" >> "$GITHUB_ENV"
+          docker build -t "$REGISTRO/$NOMBRE-mcp:$TAG" mcp/
+          docker build -t "$REGISTRO/$NOMBRE-chatbot:$TAG" agente/
+          docker push "$REGISTRO/$NOMBRE-mcp:$TAG"
+          docker push "$REGISTRO/$NOMBRE-chatbot:$TAG"
+
+      - name: Registrar una revision nueva de la definicion de tarea
+        run: |
+          # Se parte de la revision que hay AHORA en AWS, para no repetir aqui los secretos ni los
+          # puertos: lo unico que cambia son las dos etiquetas de imagen. Asi la fuente de verdad
+          # de la configuracion sigue siendo aws/desplegar.sh, no este workflow.
+          aws ecs describe-task-definition --task-definition "$NOMBRE-tarea" \
+            --query taskDefinition > td-actual.json
+          python3 - <<'PY'
+          import json, os
+          d = json.load(open("td-actual.json"))
+          # Campos que AWS devuelve pero no acepta de vuelta al registrar
+          for k in ("taskDefinitionArn", "revision", "status", "requiresAttributes",
+                    "compatibilities", "registeredAt", "registeredBy", "deregisteredAt"):
+              d.pop(k, None)
+          reg, tag, nombre = os.environ["REGISTRO"], os.environ["TAG"], os.environ["NOMBRE"]
+          for c in d["containerDefinitions"]:
+              repo = f"{nombre}-chatbot" if c["name"] == "chatbot" else f"{nombre}-mcp"
+              c["image"] = f"{reg}/{repo}:{tag}"
+          json.dump(d, open("td-nueva.json", "w"))
+          PY
+          REVISION=$(aws ecs register-task-definition --cli-input-json file://td-nueva.json \
+            --query taskDefinition.taskDefinitionArn --output text)
+          echo "REVISION=$REVISION" >> "$GITHUB_ENV"
+          echo "Nueva revision: $REVISION"
+
+      - name: Apuntar el servicio a la revision nueva
+        run: |
+          # Si el servicio esta a 0 tareas (aws/apagar.sh), se queda a 0: el despliegue se guarda
+          # y entra en cuanto se vuelva a encender. No se enciende solo, que costaria dinero.
+          aws ecs update-service --cluster "$NOMBRE" --service "$NOMBRE-api" \
+            --task-definition "$REVISION" --output text --query 'service.serviceName'
+
+      - name: Esperar a que la tarea nueva este sana
+        run: |
+          DESEADAS=$(aws ecs describe-services --cluster "$NOMBRE" --services "$NOMBRE-api" \
+            --query 'services[0].desiredCount' --output text)
+          if [ "$DESEADAS" = "0" ]; then
+            echo "El servicio esta apagado (0 tareas). La revision queda guardada."
+            echo "Para encenderlo: bash aws/apagar.sh 1"
+            exit 0
+          fi
+          aws ecs wait services-stable --cluster "$NOMBRE" --services "$NOMBRE-api"
+          TAREA=$(aws ecs list-tasks --cluster "$NOMBRE" --service-name "$NOMBRE-api" \
+            --query 'taskArns[0]' --output text)
+          # healthStatus lo pone el healthCheck del contenedor: es un /salud de verdad, hecho
+          # desde dentro de la tarea, que es el unico sitio desde el que se puede llamar.
+          SALUD=$(aws ecs describe-tasks --cluster "$NOMBRE" --tasks "$TAREA" \
+            --query 'tasks[0].healthStatus' --output text)
+          USADA=$(aws ecs describe-tasks --cluster "$NOMBRE" --tasks "$TAREA" \
+            --query 'tasks[0].taskDefinitionArn' --output text)
+          echo "Tarea en marcha con $USADA · salud: $SALUD"
+          [ "$USADA" = "$REVISION" ] || { echo "La tarea no es la revision nueva"; exit 1; }
+          [ "$SALUD" = "HEALTHY" ] || { echo "El contenedor no se ha dado por sano"; exit 1; }
+          echo "Desplegado en AWS."

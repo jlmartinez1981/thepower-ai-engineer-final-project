@@ -67,10 +67,17 @@ Azure y la CI/CD, ver el [README raíz](../README.md).
   - [5.6 Despliegue continuo con GitHub Actions](#56-despliegue-continuo-con-github-actions)
   - [5.7 Costes y apagado](#57-costes-y-apagado)
   - [5.8 Si la cuota bloquea el despliegue](#58-si-la-cuota-bloquea-el-despliegue)
-- [6. Variables de entorno](#6-variables-de-entorno)
-- [7. Estructura del repositorio](#7-estructura-del-repositorio)
-- [8. Problemas frecuentes](#8-problemas-frecuentes)
-- [9. Sobre los diagramas](#9-sobre-los-diagramas)
+- [6. Despliegue en AWS, paso a paso](#6-despliegue-en-aws-paso-a-paso)
+  - [6.1 La cuenta y el acceso](#61-la-cuenta-y-el-acceso)
+  - [6.2 Qué cambia respecto a Azure, y por qué](#62-qué-cambia-respecto-a-azure-y-por-qué)
+  - [6.3 Desplegar](#63-desplegar)
+  - [6.4 Comprobar](#64-comprobar)
+  - [6.5 Despliegue continuo con GitHub Actions](#65-despliegue-continuo-con-github-actions)
+  - [6.6 Coste y apagado](#66-coste-y-apagado)
+- [7. Variables de entorno](#7-variables-de-entorno)
+- [8. Estructura del repositorio](#8-estructura-del-repositorio)
+- [9. Problemas frecuentes](#9-problemas-frecuentes)
+- [10. Sobre los diagramas](#10-sobre-los-diagramas)
 ---
 
 ## 1. Qué hace
@@ -1722,7 +1729,238 @@ redesplegar para demostrarlo.
 
 ---
 
-## 6. Variables de entorno
+## 6. Despliegue en AWS, paso a paso
+
+Azure es el destino de la entrega ([§5](#5-despliegue-en-azure-paso-a-paso)). AWS está preparado
+como **segundo destino**, y existe por dos razones: los créditos de Azure caducan a los 30 días, y
+la cuota de Azure OpenAI puede no concederse nunca ([§5.2](#52-el-obstáculo-real-la-cuota-de-azure-openai)).
+Con `CLOUD=aws` el agente funciona con **Gemini** y su capa gratuita, sin depender de ninguno de
+los dos.
+
+### 6.1 La cuenta y el acceso
+
+El proyecto es **`thepower-final-project`**, una cuenta propia y vacía. El acceso va por SSO, no
+por claves: `aws login` abre el navegador y deja credenciales temporales en el perfil.
+
+```bash
+bash aws/acceso.sh            # entra si hace falta, y comprueba
+bash aws/acceso.sh --forzar   # vuelve a entrar aunque la sesión siga viva
+```
+
+[`aws/acceso.sh`](../aws/acceso.sh) envuelve los dos comandos de siempre —`aws login` y
+`aws sts get-caller-identity`— y añade lo que de verdad evita disgustos: lee el `.env`, dice a qué
+cuenta apunta el perfil **antes** de entrar, solo pide credenciales si la sesión está caducada,
+compara la identidad con `AWS_ACCOUNT_ID` y **sale con error si no coincide**. Después comprueba
+los seis permisos que necesita el despliegue y cuenta lo que ya hay en la cuenta. Todo de solo
+lectura: no crea nada.
+
+Su salida en la cuenta del proyecto, recién creada:
+
+```
+== 5. Veredicto
+   OK · cuenta 537239093644, la del .env · region eu-north-1
+== 6. Permisos que necesita el despliegue (solo lectura, no se crea nada)
+   ECR                      OK
+   ECS                      OK
+   Secrets Manager          OK
+   CloudWatch Logs          OK
+   EC2 (red)                OK
+   IAM (roles)              OK
+== 7. Que hay ya en la cuenta
+   repositorios ECR : 0
+   clusters ECS     : 0
+   secretos         : 0
+   VPC por defecto  : vpc-01fb6b300ebdea06f
+```
+
+Por debajo hace esto, que es lo que hay que saber explicar:
+
+![Acceso por SSO con aws login](capturas/aws-login.png)
+
+Al reutilizar el perfil `thepower` para el proyecto nuevo, la CLI avisa de que ya apuntaba a otra
+cuenta y pide confirmación. Es exactamente lo que debe pasar, y conviene verlo: **el mismo perfil
+puede apuntar a cuentas distintas**, así que la identidad hay que comprobarla, no suponerla.
+
+![Identidad confirmada y proyecto activo](capturas/aws-identidad.png)
+
+El `Account` que devuelve es el que se guarda en `AWS_ACCOUNT_ID`, y los scripts lo usan como
+**guardia**: si la identidad de la sesión no coincide con el `.env`, se paran antes de crear nada.
+Es la protección que Azure daba gratis con el grupo de recursos y que aquí hay que escribir.
+
+![El proyecto en la consola de AWS](capturas/aws-proyecto.png)
+
+Permisos comprobados en la cuenta (todos con el rol `AccountFullAccessRole`): ECR, ECS, Secrets
+Manager, CloudWatch Logs, EC2 e IAM. La cuenta trae una **VPC por defecto** con tres subredes
+públicas, así que —a diferencia de la práctica de la S16— no hace falta crear red.
+
+### 6.2 Qué cambia respecto a Azure, y por qué
+
+| | Azure | AWS |
+|---|---|---|
+| Construir la imagen | `az acr build`, **en la nube** | `docker build` + `docker push`, **en tu máquina** |
+| Las dos piezas | Dos Container Apps; el MCP con *ingress* interno | **Una sola tarea con dos contenedores**: comparten red, el chatbot llama al MCP por `localhost` |
+| Puerto del MCP | 8000 | **8001** — en una tarea los contenedores comparten puertos y el 8000 ya es del chatbot |
+| Exposición | HTTPS público con certificado | IP pública de la tarea, puerto 8000, abierta **solo a tu IP** |
+| Secretos | Secretos de la Container App | **Secrets Manager**: un secreto con un JSON y cuatro referencias |
+| Sin uso | `--min-replicas 0`: **escala a cero** | Fargate **cobra por segundo** mientras la tarea viva |
+| Modelo | `gpt-4.1-mini` + Gemini | **solo Gemini** (`CLOUD=aws`) |
+
+Las dos filas que de verdad importan en la defensa son las dos últimas.
+
+**No hay escalado a cero.** Es la pérdida real al cambiar de nube. Container Apps apaga el
+contenedor cuando nadie entra y la primera visita lo despierta en ~1 minuto; Fargate no hace eso.
+La alternativa sería Lambda, pero la imagen del agente lleva `torch` y el modelo de embeddings, y
+eso no encaja en los límites de Lambda. Por eso hay un [`aws/apagar.sh`](../aws/apagar.sh)
+separado: es el escalado a cero a mano.
+
+**Y no hay balanceador, a propósito.** Un ALB son unos 18 €/mes **fijos**, más que todo lo demás
+junto. La tarea recibe IP pública directa y el grupo de seguridad deja entrar solo a tu `/32`,
+que es lo mismo que hace la práctica de la S16. El precio: la IP **cambia en cada arranque** y si
+tu IP de casa cambia hay que volver a lanzar el script.
+
+### 6.3 Desplegar
+
+Con `bash aws/acceso.sh` en verde y el `.env` relleno:
+
+```bash
+bash aws/desplegar.sh
+```
+
+Los diez pasos, en orden:
+
+1. **Comprueba la identidad** contra `AWS_ACCOUNT_ID`. Si no coincide, para.
+2. Crea los dos **repositorios de ECR** (`gastos-jlmartinez-chatbot` y `-mcp`).
+3. **Construye y sube las dos imágenes.** La del agente lleva `torch` y el modelo de embeddings:
+   la primera vez tarda, y pesa.
+4. Guarda las cuatro claves en **Secrets Manager**, en un único secreto con un JSON dentro. ECS
+   sabe extraer una clave concreta con la sintaxis `arn:…:DATABASE_URL::`, así que un solo secreto
+   cubre las cuatro y **ninguna entra en la imagen ni en la definición de tarea**.
+5. Crea el **grupo de logs** con 7 días de retención.
+6. Crea el **rol de ejecución**: la política gestionada de ECS más un permiso a medida para leer
+   *ese* secreto, no todos los de la cuenta.
+7. Usa la **VPC por defecto** y crea un grupo de seguridad que deja entrar solo a tu IP. Revoca
+   antes las reglas anteriores: si tu IP cambió, la de ayer deja de valer.
+8. Crea el **cluster** y registra la **definición de tarea** con los dos contenedores.
+9. Crea el **servicio** en Fargate con una tarea e IP pública.
+10. Espera a que arranque, averigua la IP y la imprime.
+
+### 6.4 Comprobar
+
+```bash
+curl http://<IP>:8000/salud
+```
+
+La respuesta es la evidencia más directa de que `CLOUD` hace lo que dice:
+
+```json
+{"estado":"ok","cloud":"aws","modelo":"gemini-3.5-flash-lite",
+ "mcp":"http://localhost:8001",
+ "modelos":[{"id":"gemini-3.5-flash-lite","proveedor":"Google AI","donde":"nube"}]}
+```
+
+**Un solo modelo en el desplegable**, aunque el `.env` que se usó para desplegar siga trayendo las
+claves de Azure. Y `mcp` apuntando a `localhost:8001`: el servidor MCP está ahí, en el mismo sitio
+que el chatbot, y desde internet no existe.
+
+Después, la batería de [§4](#4-batería-de-comprobaciones--evidencias-para-la-memoria) completa.
+La memoria sigue en Neon, así que **un hilo empezado en local continúa en AWS** si se usa el mismo
+`thread_id`.
+
+### 6.5 Despliegue continuo con GitHub Actions
+
+[`cd-aws.yml`](../.github/workflows/cd-aws.yml) es el gemelo de [`cd.yml`](../.github/workflows/cd.yml):
+mismo disparador (`workflow_run` sobre la CI de `main`), misma condición de «solo si la CI salió
+verde y nunca desde un *pull request*», y misma etiqueta de imagen (el SHA corto del commit).
+
+**Lo mínimo que hay que configurar en AWS son tres cosas, y solo tres:**
+
+| # | Qué | Por qué |
+|---|---|---|
+| 1 | Un **proveedor OIDC** `token.actions.githubusercontent.com` | Es lo que hace que AWS se fíe de los tokens que firma GitHub. **Uno por cuenta**: si ya existe de otro proyecto, se reutiliza |
+| 2 | Un **rol** con una *trust policy* que exija `sub = repo:TU-REPO:ref:refs/heads/main` | Sin esa condición **cualquier repositorio de GitHub** podría pedir el rol: el proveedor por sí solo no distingue de quién es el token |
+| 3 | Una **política de permisos** en ese rol | Lo justo: subir las dos imágenes, registrar una revisión, mover *ese* servicio y pasar *ese* rol de ejecución |
+
+Y en GitHub, **un secreto y dos variables**: `AWS_ROLE_ARN`, `AWS_REGION` y `AWS_NOMBRE`.
+
+Lo hace todo [`aws/conectar_github.sh`](../aws/conectar_github.sh), una sola vez:
+
+```bash
+REPO=jlmartinez1981/thepower-ai-engineer-final-project bash aws/conectar_github.sh
+```
+
+**No hay ninguna `AWS_SECRET_ACCESS_KEY` en GitHub**, igual que en Azure no hay contraseña. Es el
+mismo mecanismo con otros nombres: allí *federated credential* + rol *Contributor* sobre el grupo
+de recursos; aquí proveedor OIDC + rol con condición sobre el `sub`. El ARN que imprime el script
+no es una credencial: sin la confianza del paso 2 no sirve de nada.
+
+#### Tres cosas que en AWS no se parecen a Azure
+
+**1. La imagen se construye en el runner.** `az acr build` compilaba en la nube y el workflow solo
+daba la orden. ECR no tiene eso: el runner hace `docker build` y `docker push`. La consecuencia
+práctica es que el *job* tarda bastante más, porque la imagen del agente lleva `torch`.
+
+**2. No se «actualiza la app con otra imagen».** En ECS la imagen vive dentro de la definición de
+tarea, que es inmutable. Hay que **registrar una revisión nueva** y apuntar el servicio a ella. El
+workflow lo hace partiendo de la revisión que hay en AWS en ese momento y cambiando solo las dos
+etiquetas:
+
+```bash
+aws ecs describe-task-definition --task-definition "$NOMBRE-tarea" --query taskDefinition > td-actual.json
+# ... se quitan los campos que AWS devuelve pero no acepta de vuelta, se cambian las dos imágenes ...
+aws ecs register-task-definition --cli-input-json file://td-nueva.json
+```
+
+Así **la fuente de verdad de la configuración sigue siendo `aws/desplegar.sh`**: los secretos, los
+puertos y el `healthCheck` no se repiten en el workflow, se heredan. Si se escribieran otra vez
+aquí, acabarían divergiendo.
+
+**3. La comprobación final no puede ser un `curl`.** El grupo de seguridad solo deja entrar a la
+IP del alumno, así que un runner de GitHub **nunca** podrá llamar a `/salud`. En Azure el workflow
+termina con un `curl` a la URL pública; aquí eso fallaría siempre.
+
+La solución es darle la vuelta: que **el `/salud` lo haga el propio contenedor**. La definición de
+tarea lleva un `healthCheck` que llama a `http://localhost:8000/salud` desde dentro, y ECS marca
+la tarea como `HEALTHY` o no. El workflow espera a `services-stable` y comprueba dos cosas:
+
+- que la tarea en marcha usa **la revisión nueva** (y no la anterior, que es lo que pasaría si el
+  despliegue hubiera fallado y ECS hubiera hecho *rollback*),
+- que `healthStatus` es **`HEALTHY`**.
+
+Es una comprobación mejor que el `curl` de Azure, porque no depende de la red: verifica la
+aplicación por dentro.
+
+> **Si el servicio está apagado** (`aws/apagar.sh` lo dejó a 0 tareas), el workflow registra la
+> revisión, apunta el servicio a ella y **termina en verde sin encender nada**. Encender una tarea
+> desde la CI costaría dinero sin que nadie lo haya pedido.
+
+#### El aviso de la rama
+
+Igual que `cd.yml`, este workflow escucha **`main`**, y la condición del paso 2 de
+`conectar_github.sh` también. Si la rama local se llama `master`, hay que renombrarla
+(`git branch -M main`) o relanzar el script con `RAMA=master`. Es el fallo más fácil de cometer y
+el más difícil de diagnosticar, porque AWS devuelve un error de credenciales que no menciona la
+rama por ningún lado.
+
+### 6.6 Coste y apagado
+
+Fargate con 2 vCPU y 4 GB en `eu-north-1` sale por **unos 0,10 USD/hora**, es decir ~2,4 USD al
+día si se deja encendido. No es mucho, pero **no se para solo**:
+
+```bash
+bash aws/apagar.sh      # 0 tareas: deja de cobrar en segundos, todo lo demás sigue creado
+bash aws/apagar.sh 1    # vuelve a encenderlo en ~1 minuto, con IP nueva
+bash aws/limpiar.sh     # borra TODO y comprueba que no queda nada
+```
+
+[`aws/limpiar.sh`](../aws/limpiar.sh) pide escribir el nombre del proyecto para confirmar y borra
+en orden de dependencia (servicio → cluster, reglas → grupo de seguridad), porque **AWS no tiene
+grupos de recursos**: en Azure se borra todo con un comando, aquí hay que ir pieza por pieza. Al
+final cuenta lo que queda de cada tipo y debe dar cero en todo. La VPC por defecto no se toca: es
+de la cuenta, no la creó este proyecto y no cuesta nada.
+
+---
+
+## 7. Variables de entorno
 
 | Variable | Obligatoria | Para qué |
 |---|---|---|
@@ -1756,7 +1994,7 @@ la CI, secretos de la Container App en Azure). `ruff` lo vigila con las reglas `
 
 ---
 
-## 7. Estructura del repositorio
+## 8. Estructura del repositorio
 
 El mapa de ficheros. Qué contiene cada módulo y por qué está separado así se explica en
 [§2.2](#22-los-paquetes-y-qué-contiene-cada-uno).
@@ -1784,6 +2022,7 @@ proyecto-final/
 │   ├── tests/                8 tests
 │   └── Dockerfile
 ├── azure/                    desplegar.sh · conectar_github.sh · apagar.sh
+├── aws/                      acceso.sh · desplegar.sh · conectar_github.sh · apagar.sh · limpiar.sh
 ├── .github/workflows/        ci.yml (ruff + pytest + secretos) · cd.yml (build + deploy)
 └── entregable/               la entrega
     ├── jlmartinez_entrega_proyecto_final.md    este documento
@@ -1793,7 +2032,7 @@ proyecto-final/
 
 ---
 
-## 8. Problemas frecuentes
+## 9. Problemas frecuentes
 
 | Síntoma | Causa | Solución |
 |---|---|---|
@@ -1810,7 +2049,7 @@ proyecto-final/
 
 ---
 
-## 9. Sobre los diagramas
+## 10. Sobre los diagramas
 
 - `arquitectura-local.png` — generado por código con
   [`arquitectura-local.py`](arquitectura-local.py): `python3 arquitectura-local.py`.
