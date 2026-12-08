@@ -19,7 +19,7 @@ respalda. Son tres destinos con el mismo código y distintas variables de entorn
 | **Repositorio** | <https://github.com/jlmartinez1981/thepower-ai-engineer-final-project> |
 | **Desplegado en** | AWS · <http://13.49.227.72:8000> *(ECS/Fargate en `eu-north-1`, acceso público. **La IP cambia en cada despliegue y en cada arranque**: si no responde, ver [§6.7](#67-parar-rearrancar-y-borrar) para recuperar la actual)* |
 | **Paquetes** | `agente/` + `mcp/` + `azure/` + `aws/` + `.github/workflows/` |
-| **Evidencias** | 31 capturas y 5 diagramas en [`entregable/`](.) |
+| **Evidencias** | 32 capturas y 5 diagramas en [`entregable/`](.) |
 
 ---
 
@@ -855,7 +855,21 @@ las tablas `checkpoints*` la primera vez.
 Abre **http://localhost:8080**. Arriba del todo hay una franja con el logo de la escuela y el
 título del proyecto —es lo único de la página que no es la aplicación— y debajo, la cabecera del
 asistente: a la izquierda de «Historial» y «Nueva conversación» hay un **desplegable con los
-modelos disponibles**. En local, sin claves de Azure, muestra:
+modelos disponibles**.
+
+![La web con la cabecera del proyecto, respondiendo con Gemini](capturas/web-cabecera-marca.png)
+
+Esa captura vale por tres cosas a la vez, y conviene señalarlas por separado en la defensa:
+
+- **«En realidad soy Manuel» → «¡Disculpa, Manuel!»**. El agente no solo recuerda: **corrige** lo
+  que recordaba. Es el reducer `add_messages` y el checkpointer trabajando juntos, no un modelo con
+  buena memoria de un solo turno.
+- Las **dos rutas distintas** en la misma conversación: `charla · solo el modelo` en 4,8 s para el
+  saludo, y `RAG · política de gastos y viajes` en 17,2 s para el ticket de parking, con las **dos
+  citas a `[viajes.txt]`** dentro de la respuesta. El router eligió, no el LLM
+  ([§2.4](#24-decisión-de-diseño-el-llm-propone-el-código-dispone)).
+- El chip **`gemini-3.5-flash-lite`** debajo de cada respuesta: el modelo que de verdad contestó,
+  elegido en el desplegable, en una instalación local que también tiene `llama3.1` disponible. En local, sin claves de Azure, muestra:
 
 - `llama3.1 · Ollama (local)` — el marcado por defecto, el del entorno
 - `gemini-3.5-flash-lite · Google AI (nube)` — solo si el `.env` tiene `GEMINI_API_KEY`
@@ -880,10 +894,23 @@ lo que hay en Neon, así que **aparece igual desde otro portátil**.
 
 ![El cajón de conversaciones guardadas](capturas/web-historial.png)
 
-Cada entrada lleva el primer mensaje que escribió la persona como título, cuántos mensajes tiene y
-cuándo se tocó por última vez. Al pulsar una, la conversación vuelve a la pantalla entera:
+Cada entrada lleva como título **el primer mensaje que escribió la persona**, cuántos mensajes
+tiene y cuándo se tocó por última vez. La de arriba sale marcada en azul y con la palabra
+**«abierta»**: es la conversación que está en pantalla detrás del panel.
+
+En esa lista se ve bien de dónde salen los datos. Hay conversaciones de la web (`Hola, soy Ana`,
+`¿Y eso cuánto es en dólares?`) y **también de las pruebas por terminal** de la batería del
+[§4](#4-batería-de-comprobaciones--evidencias-para-la-memoria): `¿Quién ganó el mundial de 2010?`
+es la evidencia 8, y la de **24 mensajes** es el hilo `prueba-rutas`. Nunca se registraron desde el
+navegador. Están ahí porque el historial no lee nada del navegador: lee Neon.
+
+Al pulsar una entrada, la conversación vuelve entera a la pantalla:
 
 ![Una conversación recuperada de la memoria](capturas/web-historial-recuperada.png)
+
+La línea gris del final —*«Conversación recuperada de la memoria · el detalle de cada turno queda
+en LangFuse»*— aparece solo en las conversaciones recuperadas, y dice la verdad: los chips de ruta
+y el panel de «ver cómo lo ha resuelto» son del turno, no del estado.
 
 Y lo mismo pasa **al recargar la página**: antes aparecía en blanco aunque el agente siguiera
 recordando; ahora la pantalla y la memoria dicen lo mismo. El porqué de este diseño —y por qué el
@@ -1569,6 +1596,36 @@ cd ../mcp  && .venv/bin/ruff check . && .venv/bin/ruff format --check . && .venv
 ```
 
 **40 + 8 = 48 tests** en verde sin LLM, sin base de datos y sin red.
+
+#### Verde en local no es verde en la CI
+
+Esos comandos usan el `.venv` del portátil, que tiene **todo** instalado. La CI no: arranca de cero
+e instala [`requirements-ci.txt`](../agente/requirements-ci.txt), una lista recortada a propósito
+**sin `torch` ni `sentence-transformers`**, porque los tests usan un LLM falso y memoria en RAM y
+esos dos paquetes pesan unos 800 MB: tardarían más que todo lo demás junto.
+
+El recorte tiene un precio, y se pagó al añadir `test_web.py`. Los seis tests nuevos importan
+`web.py` para probar dos funciones puras, `web.py` importa FastAPI al cargarse, y FastAPI no
+estaba en la lista recortada. En local pasaban los 48; en GitHub,
+`ModuleNotFoundError: No module named 'fastapi'`.
+
+El arreglo es una línea —`fastapi>=0.115`, con el motivo escrito al lado— pero lo que merece
+quedarse es **cómo comprobarlo sin empujar**:
+
+```bash
+uv venv -p 3.12 /tmp/ci-limpio
+VIRTUAL_ENV=/tmp/ci-limpio uv pip install -r requirements-ci.txt
+/tmp/ci-limpio/bin/ruff check . && /tmp/ci-limpio/bin/ruff format --check . \
+  && /tmp/ci-limpio/bin/python -m pytest -q
+```
+
+Un entorno limpio con **exactamente** lo que instala la CI, y los mismos tres comandos de
+[`ci.yml`](../.github/workflows/ci.yml). Tarda medio minuto, y evita el ciclo de empujar, esperar,
+ver el aspa y volver a empezar.
+
+> El fallo gemelo es el contrario y ya pasó antes: `ruff format --check` rojo en la CI por una
+> función que en local nunca se había formateado. Los dos tienen la misma raíz —el portátil no es
+> la CI— y la misma cura.
 
 ### 4.12 Health checks · evidencia 11
 
@@ -2582,6 +2639,7 @@ proyecto-final/
 | Respuestas muy lentas la primera vez | Ollama carga el modelo en memoria | Normal: la segunda es mucho más rápida |
 | Error de conexión intermitente contra Neon | Neon duerme las conexiones inactivas | Ya está contemplado: `rag.py` reconecta y el pool valida con `check_connection` |
 | `ruff format --check` falla en la CI | Formato | `ruff format .` y vuelve a commitear |
+| `ModuleNotFoundError` en la CI y en local todo pasa | `requirements-ci.txt` va recortado (sin `torch`): el import nuevo no está ahí | Añádelo a esa lista y reprodúcelo antes en un venv limpio ([§4.11](#411-calidad-y-ci--evidencia-10)) |
 | `aws: [ERROR]: Unknown options: -o, json` | `-o` es de la CLI de **Azure**; `aws` usa `--output` | Ver [§6.4](#64-desplegar): es el error típico al adaptar un script de `azure/` |
 | `Your session has expired` en cualquier comando `aws` | Las credenciales de SSO son temporales | `bash aws/acceso.sh` |
 | El despliegue en AWS crea recursos en la cuenta equivocada | El perfil de la CLI es un **nombre**, no una cuenta: puede reapuntarse | No puede pasar: los cuatro scripts comparan la identidad con `AWS_ACCOUNT_ID` y paran. Si para, `bash aws/acceso.sh` dice por qué |

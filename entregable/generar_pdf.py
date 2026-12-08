@@ -112,7 +112,7 @@ PORTADA = """
       <tr><th>Repositorio</th><td>github.com/jlmartinez1981/thepower-ai-engineer-final-project</td></tr>
       <tr><th>Desplegado en</th><td>AWS &middot; ECS/Fargate (eu-north-1) &nbsp;|&nbsp; Azure Container Apps</td></tr>
     </table>
-    <p class="portada-pie">Esta memoria, sus cinco diagramas y sus 31 capturas se reconstruyen
+    <p class="portada-pie">Esta memoria, sus cinco diagramas y sus 32 capturas se reconstruyen
     desde el repositorio con un solo comando: no hay nada maquetado a mano.</p>
   </div>
 </div>

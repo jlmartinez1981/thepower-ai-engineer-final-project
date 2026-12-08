@@ -1,5 +1,10 @@
 # Lo minimo para la CI: sin torch ni sentence-transformers (los tests no los usan, ver tests/)
+#
+# fastapi SI hace falta, aunque ningun test levante un servidor: test_web.py comprueba las
+# funciones que traducen los mensajes guardados al historial, y viven en web.py, que importa
+# FastAPI al cargarse. Son 2 MB y no arrastran nada pesado; torch son 800.
 langgraph>=1.2
+fastapi>=0.115
 langchain-core>=1.6
 langchain-ollama>=1.1
 python-dotenv>=1.0
