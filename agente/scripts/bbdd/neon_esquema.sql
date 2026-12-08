@@ -2,7 +2,7 @@
 --  Esquema completo del proyecto en Neon (Postgres)
 -- =============================================================================
 --  Normalmente NO hace falta ejecutar este fichero: el código crea todo solo.
---    · tienda_fragmentos  -> lo crea  agente/rag.py  al correr  python rag.py --indexar
+--    · gastos_fragmentos  -> lo crea  agente/rag.py  al correr  python rag.py --indexar
 --    · checkpoint*        -> las crea PostgresSaver.setup(), que llaman web.py y agente.py
 --
 --  Este script existe para poder preparar la base de datos por adelantado, revisar
@@ -27,12 +27,12 @@ CREATE EXTENSION IF NOT EXISTS vector;
 -- -----------------------------------------------------------------------------
 --  2. RAG · tabla de fragmentos          (origen: agente/rag.py:67)
 -- -----------------------------------------------------------------------------
---  Un fragmento = una regla de la tienda (cada línea "- " de agente/docs/*.txt).
---  El nombre está en config.py: TABLA_RAG = "tienda_fragmentos".
+--  Un fragmento = una regla de la política de gastos (cada línea "- " de agente/docs/*.txt).
+--  El nombre está en config.py: TABLA_RAG = "gastos_fragmentos".
 --  384 dimensiones = las del modelo paraphrase-multilingual-MiniLM-L12-v2.
 --  OJO: si algún día se cambia el modelo de embeddings, cambia esta dimensión
 --  y hay que recrear la tabla y reindexar.
-CREATE TABLE IF NOT EXISTS tienda_fragmentos (
+CREATE TABLE IF NOT EXISTS gastos_fragmentos (
     id        serial PRIMARY KEY,
     documento text,
     texto     text,
@@ -107,9 +107,9 @@ ON CONFLICT (v) DO NOTHING;
 --  4. Comprobación
 -- -----------------------------------------------------------------------------
 --  Deben aparecer 5 tablas: checkpoint_blobs, checkpoint_migrations, checkpoints,
---  checkpoint_writes y tienda_fragmentos.
+--  checkpoint_writes y gastos_fragmentos.
 SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename;
 
---  tienda_fragmentos estará VACÍA hasta que ejecutes:  python rag.py --indexar
+--  gastos_fragmentos estará VACÍA hasta que ejecutes:  python rag.py --indexar
 --  (entonces tendrá 23 filas, una por regla de agente/docs/).
-SELECT count(*) AS fragmentos FROM tienda_fragmentos;
+SELECT count(*) AS fragmentos FROM gastos_fragmentos;

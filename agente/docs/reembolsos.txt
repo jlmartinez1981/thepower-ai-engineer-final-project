@@ -1,0 +1,6 @@
+REEMBOLSOS · Politica de gastos y viajes (empresa ficticia, material de clase)
+- Las notas aprobadas antes del dia 20 se pagan con la nomina de ese mes.
+- Las aprobadas despues del dia 20 pasan a la nomina siguiente.
+- Puedes pedir un anticipo si el viaje supera los 600 EUR de coste previsto.
+- Los gastos en otra divisa se reembolsan al cambio oficial del BCE del dia del gasto.
+- Una nota rechazada se puede corregir y volver a enviar una sola vez.

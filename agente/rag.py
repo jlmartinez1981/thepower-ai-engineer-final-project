@@ -1,7 +1,7 @@
-"""RAG de la tienda (S9 + S10): indexar los documentos en PGVector y recuperar los fragmentos mas cercanos.
+"""RAG de la politica de gastos (S9 + S10): indexar los documentos en PGVector y recuperar los mas cercanos.
 
 Es el mismo codigo de la S10 (ingesta.py + db.py + rag.py) con dos cambios: los documentos son los de la
-tienda (carpeta docs/) y la tabla se llama tienda_fragmentos. Los imports pesados (torch) van dentro de
+politica de gastos (carpeta docs/) y la tabla se llama gastos_fragmentos. Los imports pesados (torch) van dentro de
 las funciones para que los tests y la CI no los necesiten.
 """
 
@@ -44,7 +44,7 @@ def embedding(textos):
 
 
 def trocear() -> list[dict]:
-    """Un fragmento = UNA regla de la tienda (cada linea que empieza por '- '), con el titulo delante.
+    """Un fragmento = UNA regla de la politica (cada linea que empieza por '- '), con el titulo delante.
 
     Primera version: RecursiveCharacterTextSplitter con chunk_size=300. Juntaba 2-3 reglas por trozo (8 en total)
     y la de los auriculares Volta quedaba enterrada: ni aparecia en el top 3. Documentos de listas cortas = trocear

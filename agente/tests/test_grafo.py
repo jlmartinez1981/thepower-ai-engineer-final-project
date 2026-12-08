@@ -11,15 +11,15 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 import agente
 
-PEDIDO = {"estado": "enviado", "transportista": "SEUR", "llegada": "jueves", "importe_eur": 49.90}
+GASTO = {"estado": "aprobado", "aprobador": "Marta Ruiz", "pago": "el 30", "importe_eur": 342.50}
 
 
 def falsa_tool(monkeypatch, llamadas):
     def tool(nombre, args):
         llamadas.append((nombre, args))
-        if nombre == "consultar_pedido":
-            return json.dumps(PEDIDO)
-        return f"{args['importe_eur']:.2f} EUR = 57.00 USD"
+        if nombre == "consultar_gasto":
+            return json.dumps(GASTO)
+        return f"{args['importe_eur']:.2f} EUR = 372.10 USD"
 
     monkeypatch.setattr(agente, "_tool", tool)
 
@@ -28,19 +28,19 @@ def test_memoria_entre_turnos_y_tool_encadenada(monkeypatch):
     llamadas = []
     falsa_tool(monkeypatch, llamadas)
     monkeypatch.setattr(agente.config, "langfuse_activo", lambda: False)
-    grafo = agente.construir(llm=FakeListChatModel(responses=["Llega el jueves", "Son 57 USD"]),
+    grafo = agente.construir(llm=FakeListChatModel(responses=["Aprobada, se paga el 30", "Son 372,10 USD"]),
                              checkpointer=InMemorySaver())  # fmt: skip
 
-    assert agente.turno(grafo, "t1", "¿Cuándo llega mi pedido 1234?") == "Llega el jueves"
-    assert agente.turno(grafo, "t1", "¿Y eso cuánto es en dólares?") == "Son 57 USD"
+    assert agente.turno(grafo, "t1", "¿Cómo va mi nota de gastos 1234?") == "Aprobada, se paga el 30"
+    assert agente.turno(grafo, "t1", "¿Y eso cuánto es en dólares?") == "Son 372,10 USD"
 
-    # el segundo turno NO dice el importe: sale de ultimo_pedido, que guardo el checkpointer
+    # el segundo turno NO dice el importe: sale de ultimo_gasto, que guardo el checkpointer
     assert llamadas == [
-        ("consultar_pedido", {"numero": "1234"}),
-        ("convertir_precio", {"importe_eur": 49.9, "moneda": "USD"}),
+        ("consultar_gasto", {"numero": "1234"}),
+        ("convertir_precio", {"importe_eur": 342.5, "moneda": "USD"}),
     ]
     estado = grafo.get_state({"configurable": {"thread_id": "t1"}}).values
-    assert len(estado["messages"]) == 4  # 2 del cliente + 2 del agente
+    assert len(estado["messages"]) == 4  # 2 del empleado + 2 del agente
 
 
 def test_hilos_separados(monkeypatch):
@@ -55,9 +55,9 @@ def test_hilos_separados(monkeypatch):
 def test_rag_filtra_por_umbral(monkeypatch):
     import rag
 
-    frags = [{"documento": "envios.txt", "texto": "gratis > 50 EUR", "distancia": 0.3},
-             {"documento": "tallas.txt", "texto": "S = 88-94", "distancia": 0.9}]  # fmt: skip
+    frags = [{"documento": "dietas.txt", "texto": "cena hasta 35 EUR", "distancia": 0.3},
+             {"documento": "viajes.txt", "texto": "hotel hasta 120 EUR", "distancia": 0.9}]  # fmt: skip
     monkeypatch.setattr(rag, "recuperar", lambda pregunta: frags)
     monkeypatch.setattr(agente.config, "langfuse_activo", lambda: False)
-    salida = agente.nodo_rag({"messages": [agente.HumanMessage("envio gratis?")]})
-    assert "envios.txt" in salida["datos"] and "tallas.txt" not in salida["datos"]
+    salida = agente.nodo_rag({"messages": [agente.HumanMessage("cuanto por una cena?")]})
+    assert "dietas.txt" in salida["datos"] and "viajes.txt" not in salida["datos"]

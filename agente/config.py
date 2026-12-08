@@ -24,7 +24,7 @@ MCP_URL = os.environ.get(
     "MCP_URL", "http://localhost:8000"
 )  # el servidor MCP de la S15 (carpeta mcp/): local o en Azure
 DATABASE_URL = os.environ.get("DATABASE_URL", "")  # Neon (S9): memoria del agente + PGVector
-TABLA_RAG = "tienda_fragmentos"  # tabla propia, para no pisar la de la S10 (fragmentos)
+TABLA_RAG = "gastos_fragmentos"  # tabla propia, para no pisar la de la S10 (fragmentos)
 
 NECESARIAS = ("DATABASE_URL", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY", "LANGFUSE_HOST")
 

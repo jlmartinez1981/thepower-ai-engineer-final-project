@@ -1,6 +1,6 @@
-"""El agente de la tienda: el proyecto final del master. Cada pieza es una sesion del curso.
+"""El agente de la mesa de gastos: el proyecto final del master. Cada pieza es una sesion del curso.
 
-    router (reglas, S14) -> pedido | precio  (tools MCP en Azure, S15)
+    router (reglas, S14) -> gasto | precio   (tools MCP en Azure, S15)
                         -> rag              (PGVector en Neon, S9-S10)
                         -> charla
                         -> responder        (Azure OpenAI en la nube, o llama3.1 con Ollama en local)
@@ -25,13 +25,15 @@ import config
 import router
 
 SYSTEM = (
-    "Eres el asistente de una tienda online. Responde en espanol, en 1-3 frases, con tono cercano.\n"
-    "Si hay DATOS, usa SOLO esos datos (no inventes precios ni plazos) y termina citando la fuente entre "
-    "corchetes, por ejemplo [envios.txt] o [tool consultar_pedido]. Si no hay datos y te preguntan algo de la "
-    "tienda, di que no lo sabes y ofrece hablar con una persona.\n"
-    "Lo que el cliente te ha contado en esta conversacion (su nombre, su pedido) SI lo sabes: usalo."
+    "Eres el asistente de la mesa de gastos de una empresa. Atiendes a empleados que consultan sus notas de "
+    "gasto y la politica de gastos y viajes. Responde en espanol, en 1-3 frases, con tono cercano pero claro.\n"
+    "Si hay DATOS, usa SOLO esos datos (no inventes importes, limites ni plazos) y termina citando la fuente "
+    "entre corchetes, por ejemplo [dietas.txt] o [tool consultar_gasto]. Si no hay datos y te preguntan algo "
+    "de la politica, di que no lo sabes y ofrece escalar a Administracion.\n"
+    "Lo que el empleado te ha contado en esta conversacion (su nombre, su nota de gasto) SI lo sabes: usalo."
 )
-UMBRAL = 0.72  # distancia coseno maxima, medida con preguntas reales (lo ajeno a la tienda sale > 0.75)
+UMBRAL = 0.72  # distancia coseno maxima. Con 23 fragmentos tan homogeneos casi nada lo supera: quien
+# filtra de verdad lo ajeno al dominio es el router, y lo irrelevante, el "usa SOLO esos datos" del SYSTEM.
 VENTANA = 8  # mensajes del historial que ve el LLM: la memoria guarda todo, el prompt solo lo reciente
 
 
@@ -42,7 +44,7 @@ class Estado(TypedDict):
     messages: Annotated[list[AnyMessage], add_messages]  # historial (el reducer add_messages ANADE, S5)
     ruta: str
     datos: str  # contexto para el LLM: fragmentos del RAG o resultado de una tool
-    ultimo_pedido: dict  # sobrevive entre turnos gracias al checkpointer: "¿y eso en dolares?"
+    ultimo_gasto: dict  # sobrevive entre turnos gracias al checkpointer: "¿y eso en dolares?"
 
 
 def _ultimo(estado: Estado) -> str:
@@ -86,21 +88,21 @@ def _tool(nombre: str, args: dict) -> str:
     return texto
 
 
-def nodo_pedido(estado: Estado) -> dict:
-    numero = router.numero_pedido(_ultimo(estado))  # el numero lo saca una regex, no el LLM
-    texto = _tool("consultar_pedido", {"numero": numero})
+def nodo_gasto(estado: Estado) -> dict:
+    numero = router.numero_gasto(_ultimo(estado))  # el numero lo saca una regex, no el LLM
+    texto = _tool("consultar_gasto", {"numero": numero})
     try:
-        pedido = {"numero": numero, **json.loads(texto)}
+        gasto = {"numero": numero, **json.loads(texto)}
     except json.JSONDecodeError:
-        pedido = {"numero": numero, "error": texto}
-    return {"datos": f"[tool consultar_pedido] {texto}", "ultimo_pedido": pedido}
+        gasto = {"numero": numero, "error": texto}
+    return {"datos": f"[tool consultar_gasto] {texto}", "ultimo_gasto": gasto}
 
 
 def nodo_precio(estado: Estado) -> dict:
     texto = _ultimo(estado)
-    euros = router.importe(texto) or (estado.get("ultimo_pedido") or {}).get("importe_eur")  # <- memoria
+    euros = router.importe(texto) or (estado.get("ultimo_gasto") or {}).get("importe_eur")  # <- memoria
     if not euros:
-        return {"datos": "Falta el importe en euros: pidele al cliente la cantidad o el numero de pedido."}
+        return {"datos": "Falta el importe en euros: pidele al empleado la cantidad o el numero de nota."}
     resultado = _tool("convertir_precio", {"importe_eur": float(euros), "moneda": router.moneda(texto)})
     return {"datos": f"[tool convertir_precio] {resultado}"}
 
@@ -122,21 +124,21 @@ def construir(llm=None, checkpointer=None):
     g = StateGraph(Estado)
     g.add_node("router", nodo_router)
     g.add_node("rag", nodo_rag)
-    g.add_node("pedido", nodo_pedido)
+    g.add_node("gasto", nodo_gasto)
     g.add_node("precio", nodo_precio)
     g.add_node("responder", lambda e: nodo_responder(e, llm))
     g.add_edge(START, "router")
     g.add_conditional_edges(
-        "router", lambda e: e["ruta"], {"rag": "rag", "pedido": "pedido", "precio": "precio", "charla": "responder"}
+        "router", lambda e: e["ruta"], {"rag": "rag", "gasto": "gasto", "precio": "precio", "charla": "responder"}
     )
-    for n in ("rag", "pedido", "precio"):
+    for n in ("rag", "gasto", "precio"):
         g.add_edge(n, "responder")
     g.add_edge("responder", END)
     return g.compile(checkpointer=checkpointer)
 
 
 def turno(grafo, hilo: str, mensaje: str) -> str:
-    """Un mensaje del cliente = una invocacion del grafo = una traza en LangFuse."""
+    """Un mensaje del empleado = una invocacion del grafo = una traza en LangFuse."""
     cfg = {"configurable": {"thread_id": hilo}}  # el hilo es la "conversacion" que guarda el checkpointer
     if not config.langfuse_activo():
         return grafo.invoke({"messages": [HumanMessage(mensaje)]}, cfg)["messages"][-1].content
@@ -144,7 +146,7 @@ def turno(grafo, hilo: str, mensaje: str) -> str:
     from langfuse.langchain import CallbackHandler
 
     lf = get_client()
-    with lf.start_as_current_observation(as_type="span", name="agente-tienda", input=mensaje) as traza:
+    with lf.start_as_current_observation(as_type="span", name="agente-gastos", input=mensaje) as traza:
         with propagate_attributes(session_id=hilo, user_id=hilo, tags=["s20", config.MODELO]):
             cfg["callbacks"] = [CallbackHandler()]  # cada nodo del grafo y la llamada al LLM, dentro de la traza
             salida = grafo.invoke({"messages": [HumanMessage(mensaje)]}, cfg)["messages"][-1].content
@@ -171,12 +173,12 @@ def main() -> None:
         if a.historial:
             estado = grafo.get_state({"configurable": {"thread_id": a.hilo}}).values
             for m in estado.get("messages", []):
-                print(f"{'Cliente' if m.type == 'human' else 'Agente '}: {m.content}")
-            print(f"ultimo_pedido: {estado.get('ultimo_pedido')}")
+                print(f"{'Empleado' if m.type == 'human' else 'Agente  '}: {m.content}")
+            print(f"ultimo_gasto: {estado.get('ultimo_gasto')}")
             return
         mensajes = [" ".join(a.mensaje)] if a.mensaje else iter(lambda: input("Tu: "), "salir")
         for m in mensajes:
-            print(f"Cliente [{a.hilo}]: {m}")
+            print(f"Empleado [{a.hilo}]: {m}")
             print(f"Agente: {turno(grafo, a.hilo, m)}")
 
 

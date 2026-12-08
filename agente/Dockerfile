@@ -1,4 +1,4 @@
-# Imagen del chatbot de la tienda (proyecto final): el agente + su pagina web, listo para Azure Container Apps.
+# Imagen del chatbot de la mesa de gastos (proyecto final): el agente + su pagina web, listo para Azure Container Apps.
 FROM python:3.12-slim
 
 WORKDIR /app
@@ -15,7 +15,7 @@ RUN pip install -r requirements.txt
 RUN python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('paraphrase-multilingual-MiniLM-L12-v2')"
 ENV HF_HUB_OFFLINE=1
 
-# 4) El codigo, los documentos de la tienda y la pagina web
+# 4) El codigo, los documentos de la politica de gastos y la pagina web
 COPY *.py ./
 COPY docs/ docs/
 COPY static/ static/

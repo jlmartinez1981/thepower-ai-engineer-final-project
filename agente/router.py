@@ -3,20 +3,22 @@
 Por que no dejamos que llama3.1 elija las tools: en la S15 vimos que un modelo de 8B no encadena
 herramientas (llamo a dos a la vez y relleno importe_eur="importe en euros"). Asi que aplicamos la
 leccion de la S14: el LLM propone, el codigo dispone. Aqui el codigo decide y el LLM solo redacta.
+Con importes y limites de gasto esto no es solo fiabilidad: una cifra inventada seria un error real.
 """
 
 import re
 from typing import Literal
 
-Ruta = Literal["pedido", "precio", "rag", "charla"]
+Ruta = Literal["gasto", "precio", "rag", "charla"]
 
 MONEDAS = {
     "dolar": "USD", "dolares": "USD", "usd": "USD", "libra": "GBP", "libras": "GBP", "gbp": "GBP",
     "yen": "JPY", "yenes": "JPY", "franco": "CHF", "francos": "CHF", "peso": "MXN", "pesos": "MXN",
     "real": "BRL", "reales": "BRL",
 }  # fmt: skip
-TEMAS_DOCS = ("envio", "enviar", "llega", "tarda", "gastos", "talla", "devol", "devuelv", "garantia", "reembolso",
-              "cambiar", "cambio", "roto", "defecto", "seguimiento", "canarias", "baleares", "urgente")  # fmt: skip
+TEMAS_DOCS = ("dieta", "comida", "cena", "desayuno", "hotel", "aloja", "pernoct", "kilometr", "taxi", "tren",
+              "avion", "vuelo", "factura", "justificante", "ticket", "plazo", "limite", "reembols", "nomina",
+              "anticipo", "viaje", "representacion", "iva", "adelanto")  # fmt: skip
 
 
 def normalizar(texto: str) -> str:
@@ -24,7 +26,7 @@ def normalizar(texto: str) -> str:
     return texto.lower().translate(str.maketrans("áéíóúü", "aeiouu"))
 
 
-def numero_pedido(texto: str) -> str | None:
+def numero_gasto(texto: str) -> str | None:
     m = re.search(r"\b(\d{4})\b", texto)
     return m.group(1) if m else None
 
@@ -42,12 +44,12 @@ def importe(texto: str) -> float | None:
 
 
 def decidir(texto: str) -> Ruta:
-    """Orden de las reglas: moneda > numero de pedido > tema de los documentos > charla."""
+    """Orden de las reglas: moneda > numero de nota de gasto > tema de los documentos > charla."""
     t = normalizar(texto)
     if moneda(t):
         return "precio"
-    if numero_pedido(t) and ("pedido" in t or "llega" in t or "estado" in t or "#" in t):
-        return "pedido"
+    if numero_gasto(t) and ("gasto" in t or "nota" in t or "estado" in t or "aprob" in t or "#" in t):
+        return "gasto"
     if any(p in t for p in TEMAS_DOCS):
         return "rag"
     return "charla"

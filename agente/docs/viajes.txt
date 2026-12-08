@@ -1,0 +1,8 @@
+VIAJES · Politica de gastos y viajes (empresa ficticia, material de clase)
+- Hotel: hasta 120 EUR por noche en Espana y 180 EUR en el extranjero.
+- Trayectos de menos de 400 km: tren preferente sobre avion.
+- Clase turista en avion salvo vuelos de mas de 6 horas, que admiten clase business.
+- Vehiculo propio: 0,26 EUR por kilometro, mas peajes y parking con justificante.
+- Taxi solo fuera del horario de transporte publico o con equipaje voluminoso.
+- El parking del aeropuerto se cubre hasta 20 EUR por dia.
+- Los viajes de mas de 1.000 EUR necesitan aprobacion previa del responsable.

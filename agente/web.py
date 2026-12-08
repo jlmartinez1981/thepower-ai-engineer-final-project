@@ -1,4 +1,4 @@
-"""El chatbot de la tienda en una pagina web: el mismo grafo de agente.py, servido con FastAPI.
+"""El chatbot de la mesa de gastos en una pagina web: el mismo grafo de agente.py, servido con FastAPI.
 
 En local:   uvicorn web:app --port 8080        y abre http://localhost:8080
 En la nube: el Dockerfile arranca esto mismo dentro de Azure Container Apps (ver azure/desplegar.sh).
@@ -43,7 +43,7 @@ async def ciclo_de_vida(app: FastAPI):
     pool.close()
 
 
-app = FastAPI(title="Agente de la tienda", lifespan=ciclo_de_vida)
+app = FastAPI(title="Agente de gastos", lifespan=ciclo_de_vida)
 
 
 class Mensaje(BaseModel):

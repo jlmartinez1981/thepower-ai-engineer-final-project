@@ -1,0 +1,6 @@
+JUSTIFICANTES · Politica de gastos y viajes (empresa ficticia, material de clase)
+- Todo gasto de mas de 30 EUR necesita factura, no vale el ticket.
+- La factura debe llevar el NIF de la empresa para poder deducir el IVA.
+- Plazo para subir los justificantes: 15 dias naturales desde el gasto.
+- Un justificante ilegible se considera no presentado.
+- Si pierdes la factura, pide un duplicado al proveedor: no hay declaracion sustitutiva.
