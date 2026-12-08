@@ -1741,6 +1741,16 @@ redesplegar para demostrarlo.
 | `GEMINI_MODEL` | No | Por defecto `gemini-3.5-flash-lite` |
 | `MCP_TRANSPORT` | Solo en el MCP | `http` para que el agente pueda hablarle |
 
+Y cuatro más que **solo lee el script de despliegue en AWS**; la aplicación no las usa nunca, y
+ninguna es una credencial (el acceso sale de `aws login --profile ...`):
+
+| Variable | Cómo se obtiene | Para qué |
+|---|---|---|
+| `AWS_PROFILE` | `aws configure list-profiles` | El perfil de la CLI del proyecto |
+| `AWS_REGION` | La cabecera del portal | Dónde se crea todo (por ejemplo `eu-north-1`) |
+| `AWS_ACCOUNT_ID` | `aws sts get-caller-identity --query Account` | Los 12 dígitos de la cuenta. Forman la URL de ECR y sirven de guardia: si no coincide, el script para |
+| `AWS_NOMBRE` | La eliges tú | Prefijo de **todo** lo que se crea (cluster, repositorio, rol, secreto, logs). Minúsculas, números y guiones. Es lo que permite borrarlo después sin dudar de qué era de quién |
+
 Ninguna clave está escrita en el código: todo sale del entorno (`.env` en local, GitHub Secrets en
 la CI, secretos de la Container App en Azure). `ruff` lo vigila con las reglas `S` (bandit).
 
