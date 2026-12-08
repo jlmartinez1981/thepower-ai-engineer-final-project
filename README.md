@@ -1,6 +1,8 @@
-# Proyecto final · El asistente de la tienda, en producción
+# Proyecto final · El asistente de la mesa de gastos, en producción
 
-**Máster AI Engineer · Sesión 20.** Un chatbot web que atiende a los clientes de una tienda online: consulta pedidos, convierte precios, responde con los documentos de la tienda y recuerda cada conversación. Todo el máster junto en un solo proyecto, desplegado en **Azure** con **CI/CD**.
+**Máster AI Engineer · Sesión 20.** Un chatbot web interno que atiende a los empleados de una empresa: consulta sus notas de gasto, convierte importes a otras divisas, responde con la política de gastos y viajes, y recuerda cada conversación. Todo el máster junto en un solo proyecto, desplegado en **Azure** con **CI/CD**.
+
+> 📘 **La documentación completa del proyecto está en [`entregable/jlmartinez_entrega_proyecto_final.md`](entregable/jlmartinez_entrega_proyecto_final.md)**: arquitectura explicada, diagramas, instalación local paso a paso y la batería de comprobaciones que respalda la memoria.
 
 ![Arquitectura del proyecto final en Azure](arquitectura.png)
 
@@ -9,11 +11,11 @@
                          │  https://chatbot-tienda.<...>.azurecontainerapps.io
  ┌───────────────────────▼──────────────── AZURE ─────────────────────────────┐
  │  chatbot-tienda  (Container App, pública)                                   │
- │     web.py + agente LangGraph: router → pedido | precio | rag | charla      │
+ │     web.py + agente LangGraph: router → gasto | precio | rag | charla       │
  │        │                       │                                            │
  │        ▼                       ▼                                            │
  │  Azure OpenAI           mcp-tienda  (Container App, INTERNA: solo la ve     │
- │  gpt-4.1-mini           el chatbot) · tools consultar_pedido y              │
+ │  gpt-4.1-mini           el chatbot) · tools consultar_gasto y               │
  │                         convertir_precio                                    │
  └───────────┬───────────────────────────────────────────────┬────────────────┘
              ▼                                               ▼
@@ -32,6 +34,17 @@
 | Contenedores y nube | S16 | `agente/Dockerfile`, `mcp/Dockerfile`, `azure/` |
 | **CD: despliegue automático** | S20 | `.github/workflows/cd.yml` |
 
+### Qué contesta
+
+| Pregunta del empleado | Ruta | Cómo la resuelve |
+|---|---|---|
+| «¿Cómo va mi nota de gastos 1234?» | `gasto` | Tool MCP `consultar_gasto` |
+| «¿Y eso en dólares?» | `precio` | Tool MCP `convertir_precio`, con el importe que recuerda de la pregunta anterior |
+| «¿Cuánto puedo gastar en una cena?» | `rag` | Búsqueda vectorial sobre la política de gastos |
+| «Hola, soy Ana» | `charla` | Solo el modelo |
+
+> Los recursos de Azure conservan los nombres originales del ejercicio (`rg-tienda-final`, `chatbot-tienda`, `mcp-tienda`). Renombrarlos obligaría a rehacer la identidad federada de GitHub y los Secrets del repositorio sin ganar nada funcional.
+
 ## Estructura
 
 ```
@@ -40,11 +53,12 @@ proyecto-final/
 │   ├── agente.py          el grafo (router, nodos, memoria, trazas)
 │   ├── web.py             la web: FastAPI + static/index.html
 │   ├── router.py rag.py herramientas.py config.py
-│   ├── docs/              los documentos de la tienda (el RAG)
-│   ├── tests/             18 tests sin LLM, sin base de datos y sin red
+│   ├── docs/              la política de gastos y viajes (el RAG): 23 reglas
+│   ├── scripts/bbdd/      neon_esquema.sql: el DDL completo, sin pasar por Python
+│   ├── tests/             20 tests sin LLM, sin base de datos y sin red
 │   └── Dockerfile
 ├── mcp/                   el servidor MCP de las herramientas
-│   ├── server.py  tests/  Dockerfile
+│   ├── server.py  datos/  tests/  Dockerfile
 ├── azure/
 │   ├── desplegar.sh       crea TODO en Azure con un comando
 │   ├── conectar_github.sh da permiso a GitHub Actions para desplegar (sin contraseñas)
@@ -52,6 +66,7 @@ proyecto-final/
 ├── .github/workflows/
 │   ├── ci.yml             en cada push: ruff + pytest de las dos piezas + secretos
 │   └── cd.yml             si la CI sale verde: construye y despliega en Azure
+├── entregable/            la documentación del proyecto y sus diagramas
 └── .env.example           la plantilla de tus claves
 ```
 
@@ -66,26 +81,38 @@ proyecto-final/
 cp .env.example .env      # y rellena DATABASE_URL y las claves de LangFuse
 ```
 
+En Neon conviene crear una base de datos **propia y vacía** (por ejemplo `neondb_final_project`) en lugar de la `neondb` por defecto: el proyecto crea sus tablas en `public` y así no se mezclan con las de otros ejercicios.
+
 ## Paso 1 · En local
 
 ```bash
 # Terminal 1: las herramientas
 cd mcp
-python -m venv .venv && .venv\Scripts\activate      # en Mac/Linux: source .venv/bin/activate
+python3.12 -m venv .venv
+source .venv/bin/activate                            # en Windows: .venv\Scripts\activate
 pip install -r requirements-dev.txt
-set MCP_TRANSPORT=http && python server.py          # Mac/Linux: MCP_TRANSPORT=http python server.py
+MCP_TRANSPORT=http .venv/bin/python server.py        # Windows: set MCP_TRANSPORT=http && python server.py
 
 # Terminal 2: el chatbot
 cd agente
-python -m venv .venv && .venv\Scripts\activate
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install torch --index-url https://download.pytorch.org/whl/cpu   # antes que nada: torch solo-CPU
 pip install -r requirements.txt
-python rag.py --indexar                              # una vez: los documentos a Neon
-uvicorn web:app --port 8080                          # abre http://localhost:8080
+.venv/bin/python rag.py --indexar                    # una vez: los documentos a Neon
+.venv/bin/python -m uvicorn web:app --port 8080      # abre http://localhost:8080
 ```
+
+Dos detalles que ahorran disgustos:
+
+- **Invoca el intérprete por su ruta** (`.venv/bin/python`). El repo tiene dos entornos virtuales hermanos y encadenar activaciones provoca `ModuleNotFoundError: No module named 'httpx'`.
+- **Instala `torch` solo-CPU antes que `requirements.txt`**, igual que hace el `Dockerfile`: si no, pip descarga la versión con CUDA (~2,5 GB en vez de ~200 MB).
 
 Si en el `.env` falta `AZURE_OPENAI_ENDPOINT` **o** `AZURE_OPENAI_API_KEY`, el modelo es **llama3.1 con Ollama** en tu portátil. Con los dos puestos, es **Azure OpenAI**. El grafo es el mismo: solo cambia `config.crear_llm()`. Así el `.env` puede conservar las líneas de Azure vacías o con el placeholder sin tener que comentarlas.
 
-También funciona por terminal, como en clase: `python agente.py --hilo ana "Hola, soy Ana"`.
+También funciona por terminal, como en clase: `.venv/bin/python agente.py --hilo ana "Hola, soy Ana"`.
+
+La prueba de extremo a extremo, en el mismo hilo: **«¿Cómo va mi nota de gastos 1234?»** y después **«¿Y eso en dólares?»**. Si la segunda responde con el importe correcto, es que el estado viajó a Neon y volvió.
 
 ## Paso 2 · Todo a Azure, con un comando
 
@@ -120,7 +147,7 @@ En **Settings → Secrets and variables → Actions**:
 - Secrets `LANGFUSE_PUBLIC_KEY` y `LANGFUSE_SECRET_KEY`.
 - Variable `LANGFUSE_HOST`.
 
-Cada push lanza `ci.yml`.
+Cada push lanza `ci.yml`: ruff y pytest de las dos piezas (**20 + 8 = 28 tests**) más el smoke test de los secretos.
 
 ## Paso 4 · La CD: push y se despliega solo
 
@@ -155,6 +182,10 @@ Borra el grupo de recursos entero y comprueba que no queda nada. El entorno de C
 | Síntoma | Causa típica |
 |---|---|
 | La primera pregunta da error o tarda | La app estaba en cero réplicas: espera un minuto y repite |
-| `consultar_pedido` falla en Azure | `mcp-tienda` sin ingress o `MCP_URL` distinto de `http://mcp-tienda` |
+| `consultar_gasto` falla en Azure | `mcp-tienda` sin ingress o `MCP_URL` distinto de `http://mcp-tienda` |
+| `relation "gastos_fragmentos" does not exist` | Falta indexar: `.venv/bin/python rag.py --indexar` |
+| `ModuleNotFoundError` al arrancar en local | El entorno virtual no está activo: usa `.venv/bin/python` |
 | La CD falla en «Entrar en Azure» | Faltan los 3 Secrets de Azure o el repo no coincide con el de `conectar_github.sh` |
 | La CI sale roja en `secretos` | Faltan los Secrets de LangFuse o la variable `LANGFUSE_HOST` |
+
+Más casos, con su diagnóstico, en [`entregable/jlmartinez_entrega_proyecto_final.md`](entregable/jlmartinez_entrega_proyecto_final.md#7-problemas-frecuentes).

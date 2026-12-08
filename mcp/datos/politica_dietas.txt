@@ -1,0 +1,6 @@
+LIMITES DE DIETA · Politica de gastos y viajes (empresa ficticia, material de clase)
+- Comida en territorio nacional: hasta 25 EUR por dia y persona.
+- Cena, solo si el viaje obliga a pernoctar fuera: hasta 35 EUR.
+- Desayuno: incluido en el alojamiento siempre que el hotel lo ofrezca.
+- Viajes internacionales: los limites anteriores se incrementan un 40%.
+- Las comidas con cliente no son dieta: se tramitan como gasto de representacion.

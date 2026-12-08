@@ -41,7 +41,7 @@ def etiq(x, y, texto, color, fs=8.6, ha="center"):
 
 
 # -------------------------------------------------------------- titulo
-ax.text(0.4, 8.62, "Arquitectura en local · el asistente de la tienda",
+ax.text(0.4, 8.62, "Arquitectura en local · el asistente de gastos",
         color=TXT, fontsize=25, fontweight="bold", va="center")
 ax.text(0.4, 8.14, "Tres procesos en tu portátil (recuadro azul) y tres servicios externos (derecha). "
                    "En Azure cambian las cajas, no el grafo.",
@@ -62,12 +62,12 @@ caja(3.62, 4.78, 3.33, 1.25, "Ollama · :11434",
      ["llama3.1 redacta la respuesta", "(o Azure OpenAI si hay endpoint)"], color=MORADO, ts=13, ss=9.3)
 caja(7.25, 4.78, 3.33, 1.25, "servidor MCP · :8000",
      ["MCP_TRANSPORT=http python server.py",
-      "consultar_pedido · convertir_precio"], color=VERDE, ts=13, ss=9.3)
+      "consultar_gasto · convertir_precio"], color=VERDE, ts=13, ss=9.3)
 
 caja(11.35, 6.52, 4.25, 1.30, "Neon · Postgres + PGVector",
      ["memoria: checkpoints · checkpoint_blobs ·",
       "checkpoint_writes · checkpoint_migrations",
-      "RAG: tienda_fragmentos · vector(384)"], color=CIAN, ts=12.6, ss=8.7, lht=0.32, lhs=0.25)
+      "RAG: gastos_fragmentos · vector(384)"], color=CIAN, ts=12.6, ss=8.7, lht=0.32, lhs=0.25)
 caja(11.35, 5.35, 4.25, 1.00, "LangFuse Cloud", ["una traza por mensaje"], color=NARANJA, ts=13.2)
 caja(11.35, 4.30, 4.25, 0.85, "api.frankfurter.dev", ["tipos de cambio del BCE"], color=NARANJA, ts=12.5, ss=9.3)
 
@@ -87,9 +87,9 @@ ax.text(0.4, 3.86, "Un mensaje por dentro · el grafo de LangGraph (agente/agent
 caja(0.40, 1.76, 0.80, 0.56, "START", color=GRIS, ts=9.5)
 caja(1.48, 1.51, 2.00, 1.05, "router", ["reglas regex, sin LLM"], color=AZUL, ts=13.5, ss=9.3)
 
-ramas = [(2.93, "pedido", "tool MCP consultar_pedido", VERDE),
+ramas = [(2.93, "gasto", "tool MCP consultar_gasto", VERDE),
          (2.09, "precio", "tool MCP convertir_precio", VERDE),
-         (1.25, "rag",    "tienda_fragmentos · 0.72",  CIAN),
+         (1.25, "rag",    "gastos_fragmentos · 0.72",  CIAN),
          (0.41, "charla", "sin datos: va directo",     GRIS)]
 for y, nombre, sub, col in ramas:
     caja(4.20, y, 2.95, 0.72, nombre, [sub], color=col, ts=11.8, ss=8.6, lht=0.30, lhs=0.24)
@@ -103,13 +103,13 @@ flecha((10.25, 2.04), (10.42, 2.04), color=MORADO, lw=1.5)
 
 caja(11.35, 0.58, 4.25, 2.90, "Cómo decide el router", [
     "1.  moneda en el texto          → precio",
-    "2.  nº de 4 cifras + «pedido»   → pedido",
+    "2.  nº de 4 cifras + «gasto»    → gasto",
     "3.  palabra de los docs         → rag",
     "4.  si no                       → charla",
     "",
     "El LLM propone, el código dispone: las",
     "reglas evitan que un modelo de 8B encadene",
-    "mal las tools. El estado (ultimo_pedido)",
+    "mal las tools. El estado (ultimo_gasto)",
     "sobrevive entre turnos en Neon.",
 ], color="#2b3b5c", fill="#131e36", ts=12.5, ss=9.3, lhs=0.26)
 

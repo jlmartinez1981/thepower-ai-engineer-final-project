@@ -1,4 +1,4 @@
-# Imagen del servidor MCP de la tienda (Sesion 12). Pequena: Python 3.12 "slim" + solo lo necesario.
+# Imagen del servidor MCP de la mesa de gastos (Sesion 12). Pequena: Python 3.12 "slim" + solo lo necesario.
 FROM python:3.12-slim
 
 WORKDIR /app

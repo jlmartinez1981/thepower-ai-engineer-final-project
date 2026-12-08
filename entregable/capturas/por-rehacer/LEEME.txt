@@ -1,0 +1,15 @@
+Capturas del dominio anterior (tienda online). Se conservan solo como referencia
+visual: todas muestran textos obsoletos y NO deben usarse en el documento.
+
+Todas las capturas que el documento necesita estan ya en la carpeta de arriba.
+Equivalencias, por si alguien busca la vieja:
+
+  rag-tabla-dbeaver    -> checkpoints-dbeaver.png            (4.2)
+  tablas-dbeaver       -> checkpoints-dbeaver.png            (4.2)
+  rag-tabla-neon       -> rag-tabla-neon.png                 (4.3)
+  tablas-neon          -> rag-tabla-neon.png                 (4.3)
+  web-chat-llama31     -> web-chat-gasto.png                 (4.4)
+  rag-indexado         -> (ya no se usa: la evidencia es SQL)
+  mcp-salud-navegador  -> (ya no se usa: la evidencia es curl /salud)
+
+Esta carpeta se puede borrar entera sin romper nada.

@@ -48,7 +48,7 @@ def num(x, y, n, color):
 
 
 # ----------------------------------------------------------------- titulo
-ax.text(0.35, 9.48, "El grafo del agente · nodos, decisiones y de dónde salen los datos",
+ax.text(0.35, 9.48, "El grafo del agente de gastos · nodos, decisiones y origen de los datos",
         color=TXT, fontsize=24, fontweight="bold", va="center")
 ax.text(0.35, 9.02, "Un mensaje = una invocación del grafo = una traza. El router elige el camino con reglas; "
                     "el LLM solo interviene al final, en «responder».",
@@ -64,10 +64,10 @@ caja(1.75, 2.95, 4.15, 4.80, "router", [
     "que encaja:",
     "",
     "1 · ¿hay una moneda?   →  precio",
-    "2 · ¿nº de 4 cifras + «pedido»,",
-    "      «llega» o «estado»?   →  pedido",
-    "3 · ¿palabra de los documentos?",
-    "      envío, talla, devolución…  →  rag",
+    "2 · ¿nº de 4 cifras + «gasto»,",
+    "      «nota» o «estado»?   →  gasto",
+    "3 · ¿palabra de la política?",
+    "      dieta, hotel, factura…   →  rag",
     "4 · en cualquier otro caso  →  charla",
     "",
     "Antes, normalizar() pasa el texto a",
@@ -76,15 +76,15 @@ caja(1.75, 2.95, 4.15, 4.80, "router", [
 
 # (y, nombre, nº de la regla del router que lleva aqui, color, detalle)
 nodos = [
-    (7.13, "pedido", 2, VERDE, ["MCP · tool consultar_pedido",
+    (7.13, "gasto", 2, VERDE, ["MCP · tool consultar_gasto",
                              "El nº lo saca una regex, no el LLM",
-                             "Guarda ultimo_pedido en el estado"]),
+                             "Guarda ultimo_gasto en el estado"]),
     (5.47, "precio", 1, VERDE, ["MCP · tool convertir_precio",
                              "Importe del mensaje o, si no viene,",
-                             "el de ultimo_pedido (memoria)"]),
+                             "el de ultimo_gasto (memoria)"]),
     (3.81, "rag", 3, CIAN, ["Neon · PGVector, top-4 por coseno",
                          "Descarta todo lo que pase de 0.72",
-                         "tabla tienda_fragmentos (23 reglas)"]),
+                         "tabla gastos_fragmentos (23 reglas)"]),
     (2.15, "charla", 4, GRIS, ["No toca ningún dato externo",
                             "datos = \"\" y pasa directo",
                             "Saludos, nombres, charla general"]),
@@ -101,7 +101,7 @@ caja(11.35, 4.40, 3.15, 1.90, "responder", [
     "La ÚNICA llamada al LLM",
     "system + DATOS + los 8 últimos",
     "mensajes del historial",
-    "Obliga a citar la fuente: [envios.txt]",
+    "Obliga a citar la fuente: [dietas.txt]",
     "llama3.1 local · gpt-4.1-mini en Azure",
 ], color=MORADO, ts=15, ss=9.0)
 
@@ -116,12 +116,12 @@ caja(0.35, 0.33, 7.40, 1.55, "El estado que viaja por el grafo  ·  Estado(Typed
     "messages        el historial · el reducer add_messages AÑADE, no reemplaza",
     "ruta            lo que decidió el router en este turno",
     "datos           el contexto para el LLM: fragmentos del RAG o salida de una tool",
-    "ultimo_pedido   sobrevive entre turnos en Neon → hace posible «¿y eso en dólares?»",
+    "ultimo_gasto    sobrevive entre turnos en Neon → hace posible «¿y eso en dólares?»",
 ], color="#2b3b5c", fill="#131e36", ts=13, ss=9.2)
 
 caja(8.25, 0.33, 7.40, 1.55, "Código de color  ·  quién aporta los datos", [
     "verde    herramienta del servidor MCP · otro proceso, en el puerto 8000",
-    "cian     Neon · PGVector, búsqueda vectorial sobre tienda_fragmentos",
+    "cian     Neon · PGVector, búsqueda vectorial sobre gastos_fragmentos",
     "morado   llamada al LLM · la única de todo el grafo",
     "gris     sin datos externos: el mensaje pasa tal cual",
 ], color="#2b3b5c", fill="#131e36", ts=13, ss=9.2)

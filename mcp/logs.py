@@ -1,7 +1,7 @@
 """Logging estructurado: una linea JSON por evento, siempre a stderr (stdout es del protocolo MCP).
 
 Un log en JSON lo puede filtrar y agregar una maquina (Grafana, Datadog, CloudWatch...):
-"dame todos los WARNING de consultar_pedido de hoy" o "latencia media de convertir_precio".
+"dame todos los WARNING de consultar_gasto de hoy" o "latencia media de convertir_precio".
 """
 
 import json

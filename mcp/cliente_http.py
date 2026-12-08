@@ -19,14 +19,14 @@ async def main(base: str) -> None:
         tools = [t.name for t in (await mcp.list_tools()).tools]
         print(f"tools/list      -> {tools}")
         for nombre, args in [
-            ("consultar_pedido", {"numero": "1234"}),
-            ("convertir_precio", {"importe_eur": 49.9, "moneda": "USD"}),
+            ("consultar_gasto", {"numero": "1234"}),
+            ("convertir_precio", {"importe_eur": 342.5, "moneda": "USD"}),
         ]:
             t1 = time.perf_counter()
             res = await mcp.call_tool(nombre, args)
             texto = " ".join(c.text for c in res.content if getattr(c, "text", None)).replace("\n", " ")
             print(f"tools/call      -> {nombre}({args}) = {texto}  [{(time.perf_counter() - t1) * 1000:.0f} ms]")
-        politica = await mcp.read_resource("tienda://politica-devoluciones")
+        politica = await mcp.read_resource("gastos://politica-dietas")
         print(f"resources/read  -> {politica.contents[0].text.splitlines()[1]}")
 
 
